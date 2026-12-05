@@ -12,8 +12,7 @@
 		{
 			"binding": "DB",
 			"database_name": "kippetje",
-			// Replace with the id printed by `bunx wrangler d1 create kippetje` before deploying.
-			"database_id": "00000000-0000-0000-0000-000000000000",
+			"database_id": "4cd5cdbd-c0ee-492c-b902-618726b39809",
 			"migrations_dir": "drizzle"
 		}
 	],
