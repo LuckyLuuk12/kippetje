@@ -2,8 +2,12 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
 	CHICKEN_TYPES,
+	acquireFadeSet,
+	applyFadeSet,
 	createChicken,
 	disposeChickenTemplates,
+	releaseFadeSet,
+	type FadeSet,
 	type ChickenKind,
 	type ChickenRig,
 	type ChickenType
@@ -116,9 +120,10 @@ interface Chicken {
 	/** Seconds left before a sprinter dashes. */
 	wait: number;
 	squash: number;
-	/** Seconds since it became harmless and started fading; its own see-through materials. */
+	/** Seconds since it became harmless and started fading; its pooled see-through materials. */
 	fade: number;
-	fadeMats: THREE.Material[] | null;
+	fadeSet: FadeSet | null;
+	shadowOff: boolean;
 }
 
 interface Particle {
@@ -198,6 +203,16 @@ export class ChickenGame {
 	// Run state
 	private playerPos = new THREE.Vector3(0, PLAYER_MIN_Y, 0);
 	private playerVel = new THREE.Vector3();
+	/** Scratch objects reused every frame, so the game loop creates no garbage. */
+	private playerCenter = new THREE.Vector3();
+	private tmpMatrix = new THREE.Matrix4();
+	private tmpQuat = new THREE.Quaternion();
+	private tmpScale = new THREE.Vector3();
+	private lastParticleCount = 0;
+	/** Adaptive resolution: drops the render resolution on slow devices; never touches the game logic. */
+	private pixelRatio = 1;
+	private perfTime = 0;
+	private perfFrames = 0;
 	private runTime = 0;
 	private spawnTimer = 0;
 	/** Run time of the next spawn; scheduled ahead so frame rate never changes the rain. */
@@ -227,7 +242,8 @@ export class ChickenGame {
 			antialias: true,
 			powerPreference: 'high-performance'
 		});
-		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+		this.pixelRatio = Math.min(window.devicePixelRatio, 2);
+		this.renderer.setPixelRatio(this.pixelRatio);
 		this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 		this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 		this.renderer.toneMappingExposure = 1.05;
@@ -298,6 +314,7 @@ export class ChickenGame {
 		canvas.addEventListener('pointerleave', this.onPointerLeave);
 
 		this.resetPlayer();
+		this.warmUpShaders();
 		this.lastTime = performance.now();
 		this.raf = requestAnimationFrame(this.frame);
 	}
@@ -506,8 +523,10 @@ export class ChickenGame {
 
 	private frame = (now: number) => {
 		this.raf = requestAnimationFrame(this.frame);
-		const dt = Math.min((now - this.lastTime) / 1000, 1 / 30);
+		const raw = (now - this.lastTime) / 1000;
+		const dt = Math.min(raw, 1 / 30);
 		this.lastTime = now;
+		if (this.state === 'playing') this.trackPerformance(raw);
 		if (this.state === 'paused') {
 			this.renderer.render(this.scene, this.camera);
 			return;
@@ -516,6 +535,24 @@ export class ChickenGame {
 		this.update(dt);
 		this.renderer.render(this.scene, this.camera);
 	};
+
+	/**
+	 * Averages frame times over 2-second windows while playing. When the game runs slower
+	 * than about 45 fps, render at a lower resolution (2 → 1.5 → 1.25 → 1).
+	 */
+	private trackPerformance(raw: number) {
+		if (raw > 0.25 || document.hidden) return; // tab switches and hitches are not "slow"
+		this.perfTime += raw;
+		this.perfFrames++;
+		if (this.perfTime < 2) return;
+		const avg = this.perfTime / this.perfFrames;
+		this.perfTime = 0;
+		this.perfFrames = 0;
+		if (avg < 1 / 45 || this.pixelRatio <= 1) return;
+		this.pixelRatio = this.pixelRatio > 1.5 ? 1.5 : this.pixelRatio > 1.25 ? 1.25 : 1;
+		this.renderer.setPixelRatio(this.pixelRatio);
+		this.resize();
+	}
 
 	private update(dt: number) {
 		const playing = this.state === 'playing';
@@ -621,7 +658,8 @@ export class ChickenGame {
 			wait: SPRINT_WAIT,
 			squash: 0,
 			fade: 0,
-			fadeMats: null
+			fadeSet: null,
+			shadowOff: false
 		};
 
 		if (type.behaviour === 'sprint') {
@@ -761,7 +799,7 @@ export class ChickenGame {
 	private updateChickens(dt: number) {
 		const playing = this.state === 'playing';
 		const { speed } = this.difficulty();
-		const playerCenter = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 0.15, 0);
+		const playerCenter = this.playerCenter.set(this.playerPos.x, this.playerPos.y + 0.15, 0);
 
 		for (let i = this.chickens.length - 1; i >= 0; i--) {
 			const c = this.chickens[i];
@@ -929,8 +967,11 @@ export class ChickenGame {
 				// Harmless now: shrink and fade out while it waddles off.
 				c.fade += dt;
 				const k = Math.min(1, c.fade / FADE_TIME);
-				if (c.fadeMats) for (const m of c.fadeMats) m.opacity = 1 - k * k;
-				if (k > 0.5) rig.root.traverse((o) => (o.castShadow = false));
+				if (c.fadeSet) for (const m of c.fadeSet.values()) m.opacity = 1 - k * k;
+				if (k > 0.5 && !c.shadowOff) {
+					c.shadowOff = true;
+					rig.root.traverse((o) => (o.castShadow = false));
+				}
 				if (k >= 1 || Math.abs(pos.x) > FIELD_W / 2 + 8) remove = true;
 			} else {
 				// Kicked: tumbling away under gravity.
@@ -944,9 +985,9 @@ export class ChickenGame {
 			}
 
 			rig.root.position.copy(pos);
-			if (c.squash > 0.01 || type.behaviour === 'bounce' || c.fadeMats) {
+			if (c.squash > 0.01 || type.behaviour === 'bounce' || c.fadeSet) {
 				c.squash *= Math.exp(-dt * 9);
-				const b = s * (c.fadeMats ? 1 - 0.6 * Math.min(1, c.fade / FADE_TIME) : 1);
+				const b = s * (c.fadeSet ? 1 - 0.6 * Math.min(1, c.fade / FADE_TIME) : 1);
 				rig.root.scale.set(b * (1 + c.squash * 0.6), b * (1 - c.squash), b * (1 + c.squash * 0.6));
 			}
 			if (remove) this.removeChicken(i);
@@ -975,29 +1016,39 @@ export class ChickenGame {
 		this.award(c);
 	}
 
-	/** Gives the chicken its own transparent copies of its (shared) materials so it can fade. */
+	/** Swaps in pooled transparent copies of the chicken's materials so it can fade. */
 	private startFade(c: Chicken) {
-		const copies = new Map<THREE.Material, THREE.Material>();
-		c.rig.root.traverse((o) => {
-			if (!(o instanceof THREE.Mesh)) return;
-			const mesh = o as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
-			let copy = copies.get(mesh.material);
-			if (!copy) {
-				copy = mesh.material.clone();
-				copy.transparent = true;
-				copies.set(mesh.material, copy);
-			}
-			mesh.material = copy;
-		});
 		c.fade = 0;
-		c.fadeMats = [...copies.values()];
+		c.fadeSet = acquireFadeSet(c.type.kind);
+		applyFadeSet(c.rig, c.fadeSet);
 	}
 
 	private removeChicken(i: number) {
 		const c = this.chickens[i];
 		this.scene.remove(c.rig.root);
-		if (c.fadeMats) for (const m of c.fadeMats) m.dispose();
+		if (c.fadeSet) releaseFadeSet(c.type.kind, c.fadeSet);
 		this.chickens.splice(i, 1);
+	}
+
+	/**
+	 * Compiles every chicken shader (solid and fading) up front, while the loading screen is
+	 * still showing, so the first bouncer or the first fade never stalls a frame mid-run.
+	 */
+	private warmUpShaders() {
+		const holder = new THREE.Group();
+		const sets: [ChickenKind, FadeSet][] = [];
+		for (const kind of Object.keys(CHICKEN_TYPES) as ChickenKind[]) {
+			const solid = createChicken(kind);
+			const faded = createChicken(kind);
+			const set = acquireFadeSet(kind);
+			applyFadeSet(faded, set);
+			sets.push([kind, set]);
+			holder.add(solid.root, faded.root);
+		}
+		this.scene.add(holder);
+		this.renderer.compile(this.scene, this.camera);
+		this.scene.remove(holder);
+		for (const [kind, set] of sets) releaseFadeSet(kind, set);
 	}
 
 	/** Points for a chicken that got past the player. */
@@ -1085,19 +1136,23 @@ export class ChickenGame {
 	}
 
 	private updateParticles(dt: number) {
-		const m = new THREE.Matrix4();
-		const q = new THREE.Quaternion();
-		const s = new THREE.Vector3();
-		const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+		const m = this.tmpMatrix;
+		const q = this.tmpQuat;
+		const s = this.tmpScale;
 		const drag = Math.exp(-dt * 2.5);
 
-		this.particles = this.particles.filter((p) => (p.life -= dt) > 0);
-		for (let i = 0; i < MAX_PARTICLES; i++) {
-			const p = this.particles[i] as Particle | undefined;
-			if (!p) {
-				this.particleMesh.setMatrixAt(i, hidden);
-				continue;
-			}
+		// Drop dead particles in place (no new array each frame).
+		let alive = 0;
+		for (const p of this.particles) if ((p.life -= dt) > 0) this.particles[alive++] = p;
+		this.particles.length = alive;
+
+		// Only live particles are drawn; nothing to upload when there were none before either.
+		this.particleMesh.count = alive;
+		if (alive === 0 && this.lastParticleCount === 0) return;
+		this.lastParticleCount = alive;
+
+		for (let i = 0; i < alive; i++) {
+			const p = this.particles[i];
 			p.vel.multiplyScalar(drag);
 			p.vel.y -= 3.5 * p.float * dt;
 			p.pos.addScaledVector(p.vel, dt);

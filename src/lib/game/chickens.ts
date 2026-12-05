@@ -498,4 +498,62 @@ export function disposeChickenTemplates() {
 		});
 	}
 	templates.clear();
+	for (const sets of fadePool.values()) {
+		for (const set of sets) for (const m of set.values()) m.dispose();
+	}
+	fadePool.clear();
+}
+
+/** Transparent copies of one chicken's materials, keyed by the original material. */
+export type FadeSet = Map<THREE.Material, THREE.Material>;
+
+/**
+ * Fading chickens need their own transparent materials, but creating and disposing them would
+ * make the GPU compile and throw away shaders all the time (a visible hitch). Sets are pooled
+ * per kind and reused instead.
+ */
+const fadePool = new Map<ChickenKind, FadeSet[]>();
+
+function templateMaterials(kind: ChickenKind): THREE.Material[] {
+	let tpl = templates.get(kind);
+	if (!tpl) {
+		tpl = buildTemplate(kind);
+		templates.set(kind, tpl);
+	}
+	const mats = new Set<THREE.Material>();
+	tpl.traverse((o) => {
+		if (o instanceof THREE.Mesh) mats.add(o.material as THREE.Material);
+	});
+	return [...mats];
+}
+
+export function acquireFadeSet(kind: ChickenKind): FadeSet {
+	const pooled = fadePool.get(kind)?.pop();
+	const set: FadeSet =
+		pooled ??
+		new Map(
+			templateMaterials(kind).map((m) => {
+				const copy = m.clone();
+				copy.transparent = true;
+				return [m, copy];
+			})
+		);
+	for (const m of set.values()) m.opacity = 1;
+	return set;
+}
+
+export function releaseFadeSet(kind: ChickenKind, set: FadeSet) {
+	let list = fadePool.get(kind);
+	if (!list) fadePool.set(kind, (list = []));
+	list.push(set);
+}
+
+/** Swap a rig's materials for a fade set. */
+export function applyFadeSet(rig: ChickenRig, set: FadeSet) {
+	rig.root.traverse((o) => {
+		if (!(o instanceof THREE.Mesh)) return;
+		const mesh = o as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+		const copy = set.get(mesh.material);
+		if (copy) mesh.material = copy;
+	});
 }

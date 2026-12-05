@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mulberry32 } from './chickens';
 
 export type Theme = 'day' | 'night';
@@ -45,6 +46,60 @@ void main() {
 	gl_FragColor = vec4(col, 1.0);
 	#include <colorspace_fragment>
 }`;
+
+/**
+ * Bakes every static mesh below `root` into one mesh per material (and shadow setting),
+ * so the GPU gets a handful of draw calls instead of hundreds. Looks exactly the same:
+ * materials are kept, so theme changes still apply. Subtrees in `skip` (moving or
+ * instanced objects) are left alone.
+ */
+function mergeStatic(root: THREE.Group, skip: Set<THREE.Object3D>) {
+	root.updateMatrixWorld(true);
+	const toRoot = root.matrixWorld.clone().invert();
+	const buckets = new Map<string, THREE.Mesh[]>();
+	const visit = (obj: THREE.Object3D) => {
+		if (skip.has(obj)) return;
+		const mesh = obj as THREE.Mesh;
+		if (
+			mesh.isMesh &&
+			!(obj as THREE.InstancedMesh).isInstancedMesh &&
+			!Array.isArray(mesh.material)
+		) {
+			const g = mesh.geometry;
+			const key = [
+				mesh.material.uuid,
+				mesh.castShadow,
+				mesh.receiveShadow,
+				g.index ? 'i' : 'n',
+				Object.keys(g.attributes).sort().join()
+			].join('|');
+			const list = buckets.get(key) ?? [];
+			list.push(mesh);
+			buckets.set(key, list);
+		}
+		for (const child of obj.children) visit(child);
+	};
+	for (const child of root.children) visit(child);
+
+	const matrix = new THREE.Matrix4();
+	for (const meshes of buckets.values()) {
+		if (meshes.length < 2) continue;
+		const geos = meshes.map((m) => {
+			matrix.multiplyMatrices(toRoot, m.matrixWorld);
+			return m.geometry.clone().applyMatrix4(matrix);
+		});
+		const merged = mergeGeometries(geos);
+		for (const g of geos) g.dispose();
+		if (!merged) continue;
+		const first = meshes[0];
+		const mesh = new THREE.Mesh(merged, first.material);
+		mesh.castShadow = first.castShadow;
+		mesh.receiveShadow = first.receiveShadow;
+		mesh.matrixAutoUpdate = false;
+		for (const m of meshes) m.removeFromParent();
+		root.add(mesh);
+	}
+}
 
 function woodLike() {
 	return new THREE.MeshStandardMaterial({ color: 0x9a6b43, roughness: 0.85 });
@@ -105,12 +160,16 @@ export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scener
 		{ n: 14, span: 420, z: -125, depth: 25, h: 20, w: 42, colors: [0x88c05a, 0x7bb44e, 0x92c464] },
 		{ n: 10, span: 300, z: -72, depth: 14, h: 10, w: 30, colors: [0x7bb44e, 0x6aa443, 0x84bb55] }
 	];
+	// One material per colour, so hills of the same colour can be merged into one mesh.
+	const hillMats = new Map<number, THREE.MeshStandardMaterial>();
+	const hillMat = (color: number) => {
+		let mat = hillMats.get(color);
+		if (!mat) hillMats.set(color, (mat = new THREE.MeshStandardMaterial({ color, roughness: 1 })));
+		return mat;
+	};
 	for (const layer of hillLayers) {
 		for (let i = 0; i < layer.n; i++) {
-			const mat = new THREE.MeshStandardMaterial({
-				color: layer.colors[i % layer.colors.length],
-				roughness: 1
-			});
+			const mat = hillMat(layer.colors[i % layer.colors.length]);
 			const hill = new THREE.Mesh(hillGeo, mat);
 			const x = -layer.span / 2 + (i + 0.5) * (layer.span / layer.n) + (rng() - 0.5) * 14;
 			hill.position.set(x, -0.5, layer.z - rng() * layer.depth);
@@ -409,6 +468,8 @@ export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scener
 		clouds.push(cloud);
 		group.add(cloud);
 	}
+
+	mergeStatic(group, new Set<THREE.Object3D>([sky, sails, tufts, flowers, ...clouds]));
 
 	const u = skyMat.uniforms;
 	return {
