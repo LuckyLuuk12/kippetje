@@ -1,0 +1,215 @@
+:root {
+	--cream: #fff8ec;
+	--paper: #fffdf8;
+	--ink: #3b2a1e;
+	--ink-soft: #7a6553;
+	--red: #d8432f;
+	--red-dark: #b3301f;
+	--yellow: #ffc93c;
+	--green: #5c9a37;
+	--sky: #8cc8f5;
+	--line: #ecdcc4;
+	--radius: 18px;
+	--shadow: 0 1px 0 rgb(255 255 255 / 0.6) inset, 0 10px 30px -12px rgb(59 42 30 / 0.35);
+	--highlight: #fff1cf;
+	--hover: #fff3dc;
+	--field: #ffffff;
+	--error-bg: #fde4df;
+	--error-ink: #b3301f;
+	--gold-ink: #c88a00;
+	--glow-a: #d8eeff;
+	--glow-b: #e5f3d6;
+	--overlay: rgb(255 253 248 / 0.95);
+	color-scheme: light;
+	font-family: 'Fredoka Variable', ui-rounded, system-ui, sans-serif;
+	color: var(--ink);
+	background: var(--cream);
+	-webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+	/* Matte slate-navy, sampled from the game's night sky (#1c274c) and kept low in saturation. */
+	:root {
+		--cream: #141a2d;
+		--paper: #1b2237;
+		--ink: #e4e8f1;
+		--ink-soft: #9fa7bd;
+		--red: #f07a63;
+		--red-dark: #d9634d;
+		--yellow: #f2c75c;
+		--green: #93c172;
+		--line: #2b3349;
+		--shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 12px 30px -12px rgb(0 0 0 / 0.55);
+		--highlight: #262f48;
+		--hover: #212940;
+		--field: #111727;
+		--error-bg: #452a33;
+		--error-ink: #f4b3a6;
+		--gold-ink: #f2cf6a;
+		--glow-a: #1f2847;
+		--glow-b: #18203a;
+		--overlay: rgb(27 34 55 / 0.95);
+		color-scheme: dark;
+	}
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	min-height: 100%;
+}
+
+body {
+	background:
+		radial-gradient(1200px 500px at 50% -10%, var(--glow-a) 0%, transparent 70%),
+		radial-gradient(900px 400px at 100% 110%, var(--glow-b) 0%, transparent 60%), var(--cream);
+	min-height: 100vh;
+}
+
+a {
+	color: var(--red);
+	text-decoration-thickness: 2px;
+	text-underline-offset: 3px;
+}
+
+h1,
+h2,
+h3 {
+	line-height: 1.1;
+	margin: 0 0 0.4em;
+	font-weight: 650;
+}
+
+.btn {
+	--bg: var(--red);
+	--bg-hover: var(--red-dark);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5em;
+	font: inherit;
+	font-weight: 600;
+	font-size: 1.05rem;
+	padding: 0.7em 1.4em;
+	/* Slightly squarer at the bottom, where the "3D" edge shadow sits. */
+	border-radius: 12px 12px 8px 8px;
+	border: none;
+	background: var(--bg);
+	color: white;
+	text-decoration: none;
+	cursor: pointer;
+	box-shadow:
+		0 6px 0 color-mix(in srgb, var(--bg) 60%, black),
+		0 10px 20px -8px rgb(0 0 0 / 0.35);
+	transition:
+		transform 0.1s,
+		box-shadow 0.1s,
+		background 0.15s;
+}
+
+.btn:hover {
+	background: var(--bg-hover);
+}
+
+.btn:active {
+	transform: translateY(3px);
+	box-shadow:
+		0 1px 0 color-mix(in srgb, var(--bg) 60%, black),
+		0 4px 10px -6px rgb(0 0 0 / 0.35);
+}
+
+.btn.secondary {
+	--bg: var(--paper);
+	--bg-hover: var(--hover);
+	color: var(--ink);
+	box-shadow:
+		0 4px 0 var(--line),
+		0 10px 20px -8px rgb(0 0 0 / 0.2);
+}
+
+.btn.big {
+	font-size: 1.3rem;
+	padding: 0.8em 1.8em;
+}
+
+.card {
+	background: var(--paper);
+	border-radius: var(--radius);
+	border: 2px solid var(--line);
+	box-shadow: var(--shadow);
+	padding: 1.5rem;
+}
+
+kbd {
+	font: inherit;
+	font-size: 0.85em;
+	font-weight: 600;
+	display: inline-block;
+	min-width: 1.8em;
+	text-align: center;
+	padding: 0.1em 0.45em;
+	border-radius: 7px;
+	background: var(--paper);
+	border: 2px solid var(--line);
+	border-bottom-width: 4px;
+	color: var(--ink);
+}
+
+.table {
+	width: 100%;
+	border-collapse: collapse;
+	font-variant-numeric: tabular-nums;
+}
+
+.table th {
+	text-align: left;
+	font-weight: 600;
+	color: var(--ink-soft);
+	font-size: 0.85rem;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	padding: 0.4rem 0.6rem;
+}
+
+.table td {
+	padding: 0.55rem 0.6rem;
+	border-top: 2px solid var(--line);
+}
+
+.table .num {
+	text-align: right;
+}
+
+.table tr.me td {
+	background: var(--highlight);
+}
+
+.medal {
+	display: inline-grid;
+	place-items: center;
+	width: 1.8em;
+	height: 1.8em;
+	border-radius: 50%;
+	font-weight: 700;
+	font-size: 0.9em;
+	background: var(--line);
+}
+
+.medal.r1 {
+	background: linear-gradient(140deg, #ffe27a, #f0b21c);
+	color: #3b2a1e;
+}
+
+.medal.r2 {
+	background: linear-gradient(140deg, #f2f2f2, #b9bec6);
+	color: #3b2a1e;
+}
+
+.medal.r3 {
+	background: linear-gradient(140deg, #f4c39a, #c47a3f);
+	color: white;
+}

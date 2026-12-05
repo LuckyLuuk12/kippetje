@@ -1,0 +1,104 @@
+# Het Kippetjes Spel
+
+A browser game: chickens fall from the sky and you dodge them as a farmer on the ground.
+Accounts and the global leaderboards (one per difficulty) are stored in Cloudflare D1.
+
+- **SvelteKit 3** (TypeScript, Svelte 5 runes) with `@sveltejs/adapter-cloudflare` → Cloudflare Workers
+- **three.js** for the 3D scene (all models are procedural, no image assets)
+- **Drizzle ORM** on **Cloudflare D1**
+- **bun** as package manager / script runner
+
+## Gameplay
+
+| Input               | Action                                |
+| ------------------- | ------------------------------------- |
+| `A D` / `← →`       | Walk                                  |
+| `Space` / `W` / `↑` | Jump (hold for a higher jump)         |
+| `S` / `↓`           | Drop faster while in the air          |
+| Mouse / touch       | Follow the pointer, click/tap to jump |
+| `Esc` / `P`         | Pause                                 |
+| `M`                 | Sound on/off                          |
+
+The farmer is always under the same gravity: jumping is the only way up. You score 10 points
+per second survived, plus points for every chicken that gets past you. Roosters charge along the
+ground after landing and sprinters dash across from far behind the field, so you have to jump over
+them. Bouncers bounce a few times before they settle and can hit you on every bounce. The golden
+chicken is a bonus: catch it for +100. New chicken types unlock as the run goes on
+(see `src/lib/game/chickens.ts`).
+
+## Difficulty and seeds
+
+| Difficulty | Lives | Spawns      | Speed | Points |
+| ---------- | ----- | ----------- | ----- | ------ |
+| Easy       | 5     | calmer      | ×0.8  | ×0.75  |
+| Normal     | 3     | –           | ×1    | ×1     |
+| Hard       | 3     | busier      | ×1.2  | ×1.25  |
+| Insane     | 1     | much busier | ×1.45 | ×1.6   |
+
+Each difficulty has its own leaderboard (`/leaderboard?difficulty=hard`). The settings live in
+`src/lib/game/rules.ts` and are shared with the server's score check.
+
+Every run has a **seed**: a short code such as `K7Q2MX`. All gameplay randomness (which chicken,
+where, when, bounce and run direction) comes from a PRNG seeded with the seed and the difficulty,
+and spawns are scheduled on the run clock rather than per frame, so the same seed and difficulty
+always drop the same chickens. Leave the seed empty for a random one. The leaderboard shows the
+seed of each player's best run; clicking it opens `/play?seed=…&difficulty=…` to try the same run.
+
+## Language, theme and sound
+
+- **Language:** Dutch for Dutch-speaking visitors, English for everyone else. An explicit choice
+  (the NL/EN button, stored in a `lang` cookie) wins, then the browser's preferred language, then
+  the visitor's country from Cloudflare (`request.cf.country`). Texts live in `src/lib/i18n/`;
+  `nl.ts` is type-checked against `en.ts`, so a missing translation fails `bun run check`.
+- **Theme:** follows `prefers-color-scheme`. Dark mode also switches the game to a night scene.
+- **Sound:** all effects and the music are synthesised with the Web Audio API
+  (`src/lib/game/audio.ts`), so there are no audio files. Music and effects can be toggled
+  separately; the choice is saved in `localStorage`.
+
+## Development
+
+```sh
+bun install
+bun run db:migrate:local   # create the local D1 database in .wrangler/
+bun run dev
+```
+
+Bindings (D1) are provided in dev through the Cloudflare adapter's platform proxy, which reads
+`wrangler.jsonc`. Server code reads them with `import { env } from 'cloudflare:workers'`.
+
+Local test account used during development: username `testkip`, password `kippetje-dev-123`
+(only exists in your local `.wrangler` database).
+
+Useful scripts:
+
+| Script                      | What it does                                   |
+| --------------------------- | ---------------------------------------------- |
+| `bun run check`             | Type-check (svelte-check + wrangler types)     |
+| `bun run lint`              | Prettier + ESLint                              |
+| `bun run db:generate`       | Generate a new SQL migration from `schema.ts`  |
+| `bun run db:migrate:local`  | Apply migrations to the local D1 database      |
+| `bun run db:migrate:remote` | Apply migrations to the production D1 database |
+| `bun run gen`               | Regenerate `worker-configuration.d.ts`         |
+| `bun run deploy`            | Build and deploy with wrangler                 |
+
+## Deploying to Cloudflare Workers
+
+1. `bunx wrangler login`
+2. `bunx wrangler d1 create kippetje` and paste the printed `database_id` into `wrangler.jsonc`
+3. `bun run db:migrate:remote`
+4. `bun run deploy`
+
+## How it fits together
+
+- `src/hooks.server.ts` – attaches the Drizzle client and resolves the session cookie on every request
+- `src/lib/server/auth.ts` – PBKDF2 password hashing (Web Crypto) and hashed session tokens
+- `src/routes/login` – log in / register form actions
+- `src/routes/api/runs` – `POST` starts a run (with seed and difficulty); `POST /api/runs/:id` finishes it with a score
+- `src/lib/game/` – the three.js engine, chicken and player models, scenery and scoring rules
+
+### About cheating
+
+The game runs in the browser, so scores can't be fully trusted. The server records when each run
+starts and rejects scores that are impossible for the elapsed time and difficulty
+(`src/lib/game/rules.ts`), and each run can be submitted once. Seeds would make a full server-side
+replay possible later, if inputs were recorded too. That stops casual tampering, not a determined cheater.
