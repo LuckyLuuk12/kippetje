@@ -6,7 +6,9 @@
 
 	let { form }: PageProps = $props();
 	const m = $derived(t());
-	let mode = $state<'login' | 'register'>('login');
+	let mode = $state<'login' | 'register'>(
+		page.url.searchParams.get('mode') === 'register' ? 'register' : 'login'
+	);
 	let pending = $state(false);
 	// Keep `redirectTo` when posting, since `?/action` replaces the query string.
 	const redirectTo = $derived(page.url.searchParams.get('redirectTo'));
@@ -91,10 +93,34 @@
 				{pending ? m.auth.pending : mode === 'login' ? m.auth.submitLogin : m.auth.submitRegister}
 			</button>
 		</form>
+
+		<p class="guest">
+			{m.auth.orGuest}
+			<a href={redirectTo?.startsWith('/play') ? redirectTo : '/play'}>{m.auth.playAsGuest} →</a>
+			<small>{m.auth.guestHint}</small>
+		</p>
 	</div>
 </div>
 
 <style>
+	.guest {
+		margin: 1.2rem 0 0;
+		padding-top: 1rem;
+		border-top: 2px dashed var(--line);
+		text-align: center;
+		color: var(--ink-soft);
+	}
+
+	.guest a {
+		font-weight: 650;
+	}
+
+	.guest small {
+		display: block;
+		margin-top: 0.3rem;
+		font-size: 0.82rem;
+	}
+
 	.wrap {
 		display: grid;
 		place-items: center;

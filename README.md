@@ -44,6 +44,13 @@ and spawns are scheduled on the run clock rather than per frame, so the same see
 always drop the same chickens. Leave the seed empty for a random one. The leaderboard shows the
 seed of each player's best run; clicking it opens `/play?seed=…&difficulty=…` to try the same run.
 
+After a game you can **share** it. A saved run gives a challenge link, `/play?challenge=<runId>`: it
+opens the same seed and difficulty and shows whose score to beat. Guests share a plain seed link.
+
+**Guests** can play without an account (`/play` while logged out, or "Play as guest" on the home
+and login pages). Their runs are never sent to the server, so they don't appear on any
+leaderboard; their best score per difficulty is kept in the browser's `localStorage`.
+
 ## Language, theme and sound
 
 - **Language:** Dutch for Dutch-speaking visitors, English for everyone else. An explicit choice

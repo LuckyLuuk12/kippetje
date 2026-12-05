@@ -13,21 +13,28 @@
 		type Difficulty
 	} from '#lib/game/rules.ts';
 	import type { GameAudio } from '#lib/game/audio.ts';
-	import type { RunResult } from '#lib/types.ts';
+	import type { Challenge, RunResult } from '#lib/types.ts';
 	import { t } from '#lib/i18n/t.svelte.ts';
 
 	let {
 		bests = {},
+		guest = false,
+		challenge = null,
 		preset = { seed: null, difficulty: null }
 	}: {
 		/** The player's best score per difficulty. */
 		bests?: Partial<Record<Difficulty, number>>;
+		/** Guests play without saving runs; their best is kept on this device only. */
+		guest?: boolean;
+		/** A shared run to beat. */
+		challenge?: Challenge | null;
 		/** Seed and difficulty from a "play this seed" link. */
 		preset?: { seed: string | null; difficulty: Difficulty | null };
 	} = $props();
 	const m = $derived(t());
 
 	const DIFFICULTY_KEY = 'kippetje:difficulty';
+	const GUEST_BEST_KEY = 'kippetje:guest-best';
 	// Props only seed the initial choice; the pickers own the value afterwards.
 	// svelte-ignore state_referenced_locally
 	let difficulty = $state<Difficulty>(preset.difficulty ?? DEFAULT_DIFFICULTY);
@@ -35,6 +42,10 @@
 	let seedInput = $state(preset.seed ?? '');
 	let run = $state<RunOptions | null>(null);
 	let copied = $state(false);
+	let shared = $state(false);
+	/** Id of the last run the server saved, for challenge links. */
+	let savedRunId = $state<string | null>(null);
+	let guestNewBest = $state(false);
 
 	type SaveError = 'offline' | 'rejected' | 'saveFailed';
 
@@ -56,6 +67,15 @@
 	let latestBests = $state<Partial<Record<Difficulty, number>>>({});
 	const best = $derived(latestBests[difficulty] ?? bests[difficulty] ?? null);
 	const maxLives = $derived(DIFFICULTIES[run?.difficulty ?? difficulty].lives);
+	/** The challenge applies while its seed and difficulty are selected. */
+	const challengeActive = $derived(
+		!!challenge &&
+			normalizeSeed(seedInput) === challenge.seed &&
+			difficulty === challenge.difficulty
+	);
+	const challengeRun = $derived(
+		!!challenge && run?.seed === challenge.seed && run.difficulty === challenge.difficulty
+	);
 
 	const fmtTime = (ms: number) => {
 		const s = Math.floor(ms / 1000);
@@ -81,6 +101,7 @@
 	});
 
 	onMount(() => {
+		if (guest) latestBests = readGuestBests();
 		if (!preset.difficulty) {
 			try {
 				const saved = localStorage.getItem(DIFFICULTY_KEY);
@@ -138,6 +159,35 @@
 		};
 	});
 
+	function readGuestBests(): Partial<Record<Difficulty, number>> {
+		try {
+			const raw = JSON.parse(localStorage.getItem(GUEST_BEST_KEY) ?? '{}') as Record<
+				string,
+				unknown
+			>;
+			const out: Partial<Record<Difficulty, number>> = {};
+			for (const [k, v] of Object.entries(raw))
+				if (isDifficulty(k) && typeof v === 'number') out[k] = v;
+			return out;
+		} catch {
+			return {};
+		}
+	}
+
+	/** Guests keep their best per difficulty in this browser only. */
+	function saveGuestScore(opts: RunOptions, score: number) {
+		const prev = latestBests[opts.difficulty];
+		guestNewBest = score > 0 && (prev === undefined || score > prev);
+		if (!guestNewBest) return;
+		latestBests[opts.difficulty] = score;
+		try {
+			localStorage.setItem(GUEST_BEST_KEY, JSON.stringify(latestBests));
+		} catch {
+			// Storage unavailable.
+		}
+		setTimeout(() => audio?.fanfare(), 1700);
+	}
+
 	async function createRun(opts: RunOptions): Promise<string | null> {
 		try {
 			const res = await fetch('/api/runs', {
@@ -159,12 +209,15 @@
 		result = null;
 		submitError = null;
 		copied = false;
+		shared = false;
+		savedRunId = null;
+		guestNewBest = false;
 		const opts: RunOptions = {
 			seed: seed ?? (normalizeSeed(seedInput) || randomSeed()),
 			difficulty
 		};
 		run = opts;
-		runRequest = createRun(opts);
+		runRequest = guest ? null : createRun(opts);
 		game.start(opts);
 		canvas.focus();
 	}
@@ -185,8 +238,43 @@
 		}
 	}
 
+	/** Share a challenge (saved runs) or just the seed (guests), via the share sheet or clipboard. */
+	async function share() {
+		if (!run) return;
+		const diffName = m.difficulty.names[run.difficulty];
+		const url = new URL('/play', location.origin);
+		if (savedRunId) url.searchParams.set('challenge', savedRunId);
+		else {
+			url.searchParams.set('seed', run.seed);
+			url.searchParams.set('difficulty', run.difficulty);
+		}
+		const text = savedRunId
+			? m.game.shareText(stats.score, run.seed, diffName)
+			: m.game.seedShareText(run.seed, diffName);
+		try {
+			if (navigator.share) {
+				await navigator.share({ title: m.brand, text, url: url.href });
+				return;
+			}
+		} catch (e) {
+			// Closing the share sheet is not an error; fall back to copying otherwise.
+			if (e instanceof DOMException && e.name === 'AbortError') return;
+		}
+		try {
+			await navigator.clipboard.writeText(`${text} ${url.href}`);
+			shared = true;
+			setTimeout(() => (shared = false), 2000);
+		} catch {
+			// Clipboard blocked.
+		}
+	}
+
 	async function finishRun(s: GameStats) {
 		overAt = performance.now();
+		if (guest) {
+			if (run) saveGuestScore(run, s.score);
+			return;
+		}
 		submitting = true;
 		try {
 			const runId = await runRequest;
@@ -209,6 +297,7 @@
 				return;
 			}
 			result = await res.json<RunResult>();
+			savedRunId = runId;
 			latestBests[result.difficulty] = result.best;
 			if (result.newBest && s.score > 0) setTimeout(() => audio?.fanfare(), 1700);
 		} catch {
@@ -343,7 +432,11 @@
 	{:else if phase === 'ready'}
 		<div class="overlay ready">
 			<div class="panel wide">
-				<h2>{m.game.ready}</h2>
+				<h2>
+					{challengeActive && challenge
+						? m.game.challengeTitle(challenge.username, challenge.score)
+						: m.game.ready}
+				</h2>
 				<div class="ready-grid">
 					<section class="howto">
 						<h3>{m.howTo.title}</h3>
@@ -358,7 +451,14 @@
 						<RunSetup bind:difficulty bind:seed={seedInput} onsubmit={() => start()} />
 						<div class="start-row">
 							<div class="inline-sound">{@render soundButtons()}</div>
-							{#if best !== null}<p class="best">{m.game.yourBest(best)}</p>{/if}
+							{#if guest}
+								<p class="best guest-note" title={m.game.guestSaved}>
+									<span>{best !== null ? m.game.guestBest(best) : m.game.guest}</span>
+									<a href="/login?mode=register&redirectTo=/play">{m.game.guestCta}</a>
+								</p>
+							{:else if best !== null}
+								<p class="best">{m.game.yourBest(best)}</p>
+							{/if}
 							<button class="btn big" onclick={() => start()}>
 								{m.game.start} <kbd>Space</kbd>
 							</button>
@@ -387,7 +487,20 @@
 						<button class="copy" onclick={copySeed}>{copied ? m.seed.copied : m.seed.copy}</button>
 					</p>
 				{/if}
-				{#if submitting}
+				{#if challengeRun && challenge && !submitting}
+					<p class="status challenge" class:won={stats.score > challenge.score}>
+						{stats.score > challenge.score
+							? m.game.challengeWon(challenge.username, challenge.score)
+							: m.game.challengeLost(challenge.username, challenge.score - stats.score)}
+					</p>
+				{/if}
+				{#if guest}
+					<p class="status">
+						{#if guestNewBest}<strong class="pb">{m.game.newBest}</strong>{/if}
+						{m.game.guestSaved}
+						<a href="/login?mode=register&redirectTo=/play">{m.game.guestCta}</a>
+					</p>
+				{:else if submitting}
 					<p class="status">{m.game.saving}</p>
 				{:else if submitError}
 					<p class="status error">{m.game[submitError]}</p>
@@ -407,6 +520,12 @@
 					</button>
 				</div>
 				<div class="actions small">
+					<button class="link share" onclick={share} disabled={submitting}>
+						<svg viewBox="0 0 24 24" aria-hidden="true">
+							<path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13" />
+						</svg>
+						{shared ? m.game.linkCopied : savedRunId ? m.game.share : m.game.shareSeed}
+					</button>
 					<button class="link" onclick={() => (phase = 'ready')} disabled={submitting}>
 						{m.game.menu}
 					</button>
@@ -861,6 +980,44 @@
 
 	.link:hover {
 		color: var(--ink);
+	}
+
+	.link.share {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		color: var(--red);
+	}
+
+	.link.share svg {
+		width: 16px;
+		height: 16px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.status.challenge {
+		font-weight: 650;
+		color: var(--ink);
+	}
+
+	.status.challenge.won {
+		color: var(--green);
+	}
+
+	.guest-note {
+		display: grid;
+		justify-items: end;
+		font-size: 0.85rem;
+		line-height: 1.35;
+	}
+
+	.guest-note a,
+	.status a {
+		white-space: nowrap;
 	}
 
 	.seed-line {

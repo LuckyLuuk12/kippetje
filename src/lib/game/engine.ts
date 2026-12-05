@@ -50,6 +50,8 @@ const SPRINT_APPROACH_SPEED = 20;
 const SPRINT_WAIT = 0.45;
 /** Keep rare chickens from stacking up. */
 const GOLDEN_GAP = 6;
+/** Seconds a landed (harmless) chicken takes to shrink and fade away. */
+const FADE_TIME = 1;
 const SPRINT_GAP = 4;
 
 export type RunOptions = { seed: string; difficulty: Difficulty };
@@ -114,6 +116,9 @@ interface Chicken {
 	/** Seconds left before a sprinter dashes. */
 	wait: number;
 	squash: number;
+	/** Seconds since it became harmless and started fading; its own see-through materials. */
+	fade: number;
+	fadeMats: THREE.Material[] | null;
 }
 
 interface Particle {
@@ -299,8 +304,7 @@ export class ChickenGame {
 
 	/** Begin a fresh run. The same seed and difficulty always drop the same chickens. */
 	start({ seed, difficulty }: RunOptions) {
-		for (const c of this.chickens) this.scene.remove(c.rig.root);
-		this.chickens = [];
+		for (let i = this.chickens.length - 1; i >= 0; i--) this.removeChicken(i);
 		this.rng = seededRandom(`${difficulty}:${seed}`);
 		this.settings = DIFFICULTIES[difficulty];
 		this.difficultyId = difficulty;
@@ -615,7 +619,9 @@ export class ChickenGame {
 			drift: (r5 < 0.5 ? -1 : 1) * (1.6 + r4 * 2.2),
 			bouncesLeft: type.bounces ?? 0,
 			wait: SPRINT_WAIT,
-			squash: 0
+			squash: 0,
+			fade: 0,
+			fadeMats: null
 		};
 
 		if (type.behaviour === 'sprint') {
@@ -920,7 +926,12 @@ export class ChickenGame {
 				rig.wingL.rotation.x = 0.2 + Math.sin(t * 20) * 0.25;
 				rig.wingR.rotation.x = -rig.wingL.rotation.x;
 				rig.head.rotation.z = Math.sin(t * 14) * 0.2;
-				if (Math.abs(pos.x) > FIELD_W / 2 + 8) remove = true;
+				// Harmless now: shrink and fade out while it waddles off.
+				c.fade += dt;
+				const k = Math.min(1, c.fade / FADE_TIME);
+				if (c.fadeMats) for (const m of c.fadeMats) m.opacity = 1 - k * k;
+				if (k > 0.5) rig.root.traverse((o) => (o.castShadow = false));
+				if (k >= 1 || Math.abs(pos.x) > FIELD_W / 2 + 8) remove = true;
 			} else {
 				// Kicked: tumbling away under gravity.
 				vel.y -= 22 * dt;
@@ -933,14 +944,12 @@ export class ChickenGame {
 			}
 
 			rig.root.position.copy(pos);
-			if (c.squash > 0.01 || type.behaviour === 'bounce') {
+			if (c.squash > 0.01 || type.behaviour === 'bounce' || c.fadeMats) {
 				c.squash *= Math.exp(-dt * 9);
-				rig.root.scale.set(s * (1 + c.squash * 0.6), s * (1 - c.squash), s * (1 + c.squash * 0.6));
+				const b = s * (c.fadeMats ? 1 - 0.6 * Math.min(1, c.fade / FADE_TIME) : 1);
+				rig.root.scale.set(b * (1 + c.squash * 0.6), b * (1 - c.squash), b * (1 + c.squash * 0.6));
 			}
-			if (remove) {
-				this.scene.remove(rig.root);
-				this.chickens.splice(i, 1);
-			}
+			if (remove) this.removeChicken(i);
 		}
 	}
 
@@ -955,6 +964,7 @@ export class ChickenGame {
 			this.callbacks.onSound?.({ type: 'crow', pan });
 		} else {
 			c.phase = 'run';
+			this.startFade(c);
 			c.facing = pos.x < 0 ? -1 : 1;
 			vel.set(c.facing * c.runSpeed, 0, -2.5);
 			if (this.state === 'playing') {
@@ -963,6 +973,31 @@ export class ChickenGame {
 		}
 		this.puff(pos, 0xd8c7a3, 6);
 		this.award(c);
+	}
+
+	/** Gives the chicken its own transparent copies of its (shared) materials so it can fade. */
+	private startFade(c: Chicken) {
+		const copies = new Map<THREE.Material, THREE.Material>();
+		c.rig.root.traverse((o) => {
+			if (!(o instanceof THREE.Mesh)) return;
+			const mesh = o as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+			let copy = copies.get(mesh.material);
+			if (!copy) {
+				copy = mesh.material.clone();
+				copy.transparent = true;
+				copies.set(mesh.material, copy);
+			}
+			mesh.material = copy;
+		});
+		c.fade = 0;
+		c.fadeMats = [...copies.values()];
+	}
+
+	private removeChicken(i: number) {
+		const c = this.chickens[i];
+		this.scene.remove(c.rig.root);
+		if (c.fadeMats) for (const m of c.fadeMats) m.dispose();
+		this.chickens.splice(i, 1);
 	}
 
 	/** Points for a chicken that got past the player. */

@@ -14,7 +14,12 @@
 		<h1>{m.brand}</h1>
 		<p class="lead">{m.home.lead}</p>
 		<div class="actions">
-			<a class="btn big" href="/play">{data.user ? m.home.play : m.home.signupPlay}</a>
+			{#if data.user}
+				<a class="btn big" href="/play">{m.home.play}</a>
+			{:else}
+				<a class="btn big" href="/login?redirectTo=/play">{m.home.signupPlay}</a>
+				<a class="btn secondary" href="/play">{m.home.guestPlay}</a>
+			{/if}
 			<a class="btn secondary" href="/leaderboard">{m.nav.leaderboard}</a>
 		</div>
 		{#if data.me}

@@ -9,4 +9,4 @@
 
 <svelte:head><title>{m.nav.play} · {m.brand}</title></svelte:head>
 
-<Game bests={data.bests} preset={data.preset} />
+<Game bests={data.bests} guest={data.guest} challenge={data.challenge} preset={data.preset} />

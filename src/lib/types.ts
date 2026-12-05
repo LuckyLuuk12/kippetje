@@ -18,3 +18,11 @@ export type RunResult = {
 	newBest: boolean;
 	difficulty: Difficulty;
 };
+
+/** A shared run to beat: same seed and difficulty, higher score. */
+export type Challenge = {
+	username: string;
+	score: number;
+	seed: string;
+	difficulty: Difficulty;
+};
