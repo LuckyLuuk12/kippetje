@@ -13,7 +13,9 @@ import { createScenery, type Scenery, type Theme } from './scenery';
 import {
 	DIFFICULTIES,
 	GOLDEN_POINTS,
+	FIELD_WIDTH,
 	MIN_SPAWN_INTERVAL,
+	SPAWN_SCALE,
 	POINTS_PER_SECOND,
 	pointsFor,
 	seededRandom,
@@ -22,12 +24,12 @@ import {
 } from './rules';
 
 /** Playfield in world units; fixed so every screen gets the same difficulty. */
-const FIELD_W = 24;
+const FIELD_W = FIELD_WIDTH;
 const FIELD_H = 15;
 const SPAWN_Y = FIELD_H + 2.5;
 const PLAYER_MIN_Y = 0.8;
 const PLAYER_RADIUS = 0.5;
-const PLAYER_SPEED = 11;
+const PLAYER_SPEED = 12.5;
 /** Same gravity always applies; jumping is the only way up. */
 const GRAVITY = 34;
 const JUMP_VELOCITY = 13.5;
@@ -416,7 +418,8 @@ export class ChickenGame {
 		// Fit the whole playfield (plus a margin) regardless of aspect ratio.
 		const tanV = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
 		const distV = (FIELD_H / 2 + 2.2) / tanV;
-		const distH = (FIELD_W / 2 + 1.2) / (tanV * cam.aspect);
+		// Keep the hay bales that end the path in view too.
+		const distH = (FIELD_W / 2 + 2.2) / (tanV * cam.aspect);
 		const dist = Math.max(distV, distH);
 		this.cameraBase.set(0, FIELD_H * 0.5 + 2.4, dist);
 		cam.position.copy(this.cameraBase);
@@ -537,7 +540,10 @@ export class ChickenGame {
 		const ramp = t * d.ramp;
 		return {
 			speed: Math.min(2.1, 1 + ramp / 100) * d.speed,
-			interval: Math.max(MIN_SPAWN_INTERVAL * d.interval, (1.0 / (1 + ramp / 30)) * d.interval)
+			interval: Math.max(
+				MIN_SPAWN_INTERVAL * d.interval,
+				(SPAWN_SCALE / (1 + ramp / 30)) * d.interval
+			)
 		};
 	}
 
@@ -548,7 +554,7 @@ export class ChickenGame {
 			// The background show is not part of any seed.
 			this.spawnTimer -= dt;
 			if (this.spawnTimer > 0) return;
-			this.spawnTimer = 0.7 * (0.75 + Math.random() * 0.5);
+			this.spawnTimer = 0.7 * SPAWN_SCALE * (0.75 + Math.random() * 0.5);
 			this.spawn(this.pickKind(this.clockTime, true, Math.random), Math.random, this.clockTime);
 			return;
 		}
@@ -615,7 +621,7 @@ export class ChickenGame {
 		if (type.behaviour === 'sprint') {
 			// Appears small in the distance on one side, as a warning.
 			const side = r1 < 0.5 ? -1 : 1;
-			c.pos.set(side * (FIELD_W / 2 + 0.5), 0.75 * type.scale, SPRINT_START_Z);
+			c.pos.set(side * (FIELD_W / 2 + 2.2), 0.75 * type.scale, SPRINT_START_Z);
 			c.facing = side > 0 ? -1 : 1;
 			c.phase = 'approach';
 			this.lastSprintAt = at;

@@ -7,8 +7,15 @@ export const POINTS_PER_SECOND = 10;
 export const GOLDEN_POINTS = 100;
 /** Highest points a single dodged chicken can give. */
 export const MAX_DODGE_POINTS = 35;
+/** Width of the walkable field in world units; the same on every screen, so runs are comparable. */
+export const FIELD_WIDTH = 34;
+/**
+ * Spawn timing was tuned on a 24-unit field. A wider field spawns proportionally more often,
+ * so there are as many chickens per metre as before.
+ */
+export const SPAWN_SCALE = 24 / FIELD_WIDTH;
 /** Fastest possible spawn interval in seconds, on normal difficulty. */
-export const MIN_SPAWN_INTERVAL = 0.22;
+export const MIN_SPAWN_INTERVAL = 0.22 * SPAWN_SCALE;
 
 export const DIFFICULTY_IDS = ['easy', 'normal', 'hard', 'insane'] as const;
 export type Difficulty = (typeof DIFFICULTY_IDS)[number];

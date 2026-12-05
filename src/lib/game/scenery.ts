@@ -46,6 +46,10 @@ void main() {
 	#include <colorspace_fragment>
 }`;
 
+function woodLike() {
+	return new THREE.MeshStandardMaterial({ color: 0x9a6b43, roughness: 0.85 });
+}
+
 /** Farm backdrop: sky, rolling hills, barn, trees, fence, clouds and grass. */
 export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scenery {
 	const group = new THREE.Group();
@@ -69,36 +73,51 @@ export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scener
 	sky.renderOrder = -1;
 	group.add(sky);
 
-	// Ground.
+	// Ground, wide enough to reach past the screen edges on any aspect ratio.
 	const grassMat = new THREE.MeshStandardMaterial({ color: 0x6fae45, roughness: 0.95 });
-	const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 200), grassMat);
+	const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 500), grassMat);
 	ground.rotation.x = -Math.PI / 2;
+	ground.position.z = -150;
 	ground.receiveShadow = true;
 	group.add(ground);
 
-	// A worn dirt strip where the farmer walks.
-	const dirt = new THREE.Mesh(
-		new THREE.PlaneGeometry(fieldWidth + 6, 3.2),
-		new THREE.MeshStandardMaterial({ color: 0xb8915e, roughness: 1 })
-	);
+	// The worn dirt path is exactly as long as the farmer can walk.
+	const dirtMat = new THREE.MeshStandardMaterial({ color: 0xb8915e, roughness: 1 });
+	const dirt = new THREE.Mesh(new THREE.PlaneGeometry(fieldWidth + 1.6, 3.2), dirtMat);
 	dirt.rotation.x = -Math.PI / 2;
 	dirt.position.set(0, 0.01, 0.2);
 	dirt.receiveShadow = true;
 	group.add(dirt);
+	// Rounded path ends.
+	const capGeo = new THREE.CircleGeometry(1.6, 24, -Math.PI / 2, Math.PI);
+	for (const side of [-1, 1]) {
+		const cap = new THREE.Mesh(capGeo, dirtMat);
+		cap.rotation.set(-Math.PI / 2, 0, side > 0 ? 0 : Math.PI);
+		cap.position.set(side * (fieldWidth / 2 + 0.8), 0.01, 0.2);
+		cap.receiveShadow = true;
+		group.add(cap);
+	}
 
-	// Rolling hills.
+	// Rolling hills in three layers, from lush and near to hazy and far.
 	const hillGeo = new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2);
-	const hillColors = [0x88c05a, 0x7bb44e, 0x9ccc6a, 0x6aa443];
-	for (let i = 0; i < 9; i++) {
-		const hill = new THREE.Mesh(
-			hillGeo,
-			new THREE.MeshStandardMaterial({ color: hillColors[i % hillColors.length], roughness: 1 })
-		);
-		const far = i < 4;
-		hill.position.set(-90 + i * 24 + rng() * 10, -0.5, far ? -140 - rng() * 30 : -70 - rng() * 20);
-		hill.scale.set(30 + rng() * 25, (far ? 22 : 12) + rng() * 10, 20 + rng() * 10);
-		hill.receiveShadow = true;
-		group.add(hill);
+	const hillLayers = [
+		{ n: 14, span: 560, z: -210, depth: 30, h: 34, w: 60, colors: [0x9cc98a, 0x8fbf7e, 0xa6cf94] },
+		{ n: 14, span: 420, z: -125, depth: 25, h: 20, w: 42, colors: [0x88c05a, 0x7bb44e, 0x92c464] },
+		{ n: 10, span: 300, z: -72, depth: 14, h: 10, w: 30, colors: [0x7bb44e, 0x6aa443, 0x84bb55] }
+	];
+	for (const layer of hillLayers) {
+		for (let i = 0; i < layer.n; i++) {
+			const mat = new THREE.MeshStandardMaterial({
+				color: layer.colors[i % layer.colors.length],
+				roughness: 1
+			});
+			const hill = new THREE.Mesh(hillGeo, mat);
+			const x = -layer.span / 2 + (i + 0.5) * (layer.span / layer.n) + (rng() - 0.5) * 14;
+			hill.position.set(x, -0.5, layer.z - rng() * layer.depth);
+			hill.scale.set(layer.w * (0.8 + rng() * 0.6), layer.h * (0.7 + rng() * 0.6), 18 + rng() * 12);
+			hill.receiveShadow = true;
+			group.add(hill);
+		}
 	}
 
 	// Barn.
@@ -156,56 +175,168 @@ export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scener
 	silo.position.set(-fieldWidth / 2 + 2, 0, -38);
 	group.add(silo);
 
-	// Trees.
+	// Trees: a few near the field, a tree line in the distance and some at the far sides.
 	const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 0.9 });
 	const leafMats = [0x4f8f3a, 0x5e9e40, 0x467f33].map(
 		(c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 })
 	);
 	const blob = new THREE.IcosahedronGeometry(1, 3);
 	const trunkGeo = new THREE.CylinderGeometry(0.35, 0.5, 4, 12);
-	const treeSpots = [
-		[fieldWidth / 2 + 6, -26],
-		[fieldWidth / 2 + 14, -40],
-		[fieldWidth / 2 - 2, -48],
-		[-fieldWidth / 2 - 22, -44],
-		[6, -55],
-		[-8, -60]
-	];
-	for (const [x, z] of treeSpots) {
+	const addTree = (x: number, z: number, scale: number, shadow = true) => {
 		const tree = new THREE.Group();
 		const trunk = new THREE.Mesh(trunkGeo, trunkMat);
 		trunk.position.y = 2;
-		trunk.castShadow = true;
+		trunk.castShadow = shadow;
 		tree.add(trunk);
 		for (let k = 0; k < 4; k++) {
 			const leaf = new THREE.Mesh(blob, leafMats[k % 3]);
-			const r = 1.8 + rng() * 1.2;
-			leaf.scale.setScalar(r);
+			leaf.scale.setScalar(1.8 + rng() * 1.2);
 			leaf.position.set((rng() - 0.5) * 2.4, 4.8 + rng() * 1.6, (rng() - 0.5) * 2);
-			leaf.castShadow = true;
+			leaf.castShadow = shadow;
 			tree.add(leaf);
 		}
 		tree.position.set(x, 0, z);
-		tree.scale.setScalar(1 + rng() * 0.4);
+		tree.scale.setScalar(scale);
 		group.add(tree);
+	};
+	const half = fieldWidth / 2;
+	for (const [x, z] of [
+		[half + 2, -26],
+		[half + 16, -42],
+		[half - 6, -50],
+		[-half - 20, -46],
+		[4, -56],
+		[-10, -62]
+	]) {
+		addTree(x, z, 1 + rng() * 0.4);
+	}
+	// Distant tree line, leaving the barn and farmhouse in the clear.
+	for (let x = -150; x <= 150; x += 9 + rng() * 6) {
+		const z = -64 - rng() * 14;
+		if (Math.abs(x - (-half - 8)) < 10 || Math.abs(x - (half + 13)) < 9) continue;
+		addTree(x + (rng() - 0.5) * 4, z, 0.9 + rng() * 0.5, false);
+	}
+	// Side trees fill wide screens next to the field.
+	for (const side of [-1, 1]) {
+		for (let k = 0; k < 4; k++) {
+			addTree(side * (half + 8 + k * 7 + rng() * 3), -8 - rng() * 10, 0.85 + rng() * 0.35);
+		}
 	}
 
-	// Wooden fence behind the playfield.
-	const woodMat = new THREE.MeshStandardMaterial({ color: 0x9a6b43, roughness: 0.85 });
+	// Farmhouse on the right, to balance the barn.
+	const house = new THREE.Group();
+	const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1e7d4, roughness: 0.85 });
+	const tileMat = new THREE.MeshStandardMaterial({ color: 0x3f4a5a, roughness: 0.75 });
+	const trimMat = new THREE.MeshStandardMaterial({ color: 0x2f6b4f, roughness: 0.7 });
+	const houseBody = new THREE.Mesh(new THREE.BoxGeometry(9, 5, 6), wallMat);
+	houseBody.position.y = 2.5;
+	const gable = new THREE.Shape();
+	gable.moveTo(-5, 0);
+	gable.lineTo(0, 3.6);
+	gable.lineTo(5, 0);
+	gable.lineTo(-5, 0);
+	const houseRoof = new THREE.Mesh(
+		new THREE.ExtrudeGeometry(gable, { depth: 6.6, bevelEnabled: false }),
+		tileMat
+	);
+	houseRoof.position.set(0, 5, -3.3);
+	const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.4, 0.9), wallMat);
+	chimney.position.set(2.4, 7.2, -0.8);
+	const houseDoor = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.6, 0.15), trimMat);
+	houseDoor.position.set(-2, 1.3, 3.05);
+	const houseWindowMat = new THREE.MeshStandardMaterial({
+		color: 0xcfe3f2,
+		roughness: 0.3,
+		emissive: 0xffb347,
+		emissiveIntensity: 0
+	});
+	house.add(houseBody, houseRoof, chimney, houseDoor);
+	for (const [x, y] of [
+		[1.2, 2.6],
+		[3.3, 2.6],
+		[-2, 4.1],
+		[1.2, 4.1],
+		[3.3, 4.1]
+	]) {
+		const win = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 0.15), houseWindowMat);
+		win.position.set(x, y, 3.05);
+		const frame = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.45, 0.1), trimMat);
+		frame.position.set(x, y, 3.0);
+		house.add(frame, win);
+	}
+	for (const o of house.children) {
+		o.castShadow = true;
+		o.receiveShadow = true;
+	}
+	house.position.set(half + 13, 0, -38);
+	house.rotation.y = -0.4;
+	group.add(house);
+
+	// Windmill on a far hill; its sails turn slowly.
+	const mill = new THREE.Group();
+	const millBody = new THREE.Mesh(
+		new THREE.CylinderGeometry(2.2, 3.4, 12, 8),
+		new THREE.MeshStandardMaterial({ color: 0x6e5a4a, roughness: 0.9 })
+	);
+	millBody.position.y = 6;
+	const cap = new THREE.Mesh(new THREE.ConeGeometry(2.8, 3.2, 8), tileMat);
+	cap.position.y = 13.6;
+	const sails = new THREE.Group();
+	sails.position.set(0, 12.2, 2.6);
+	const sailMat = new THREE.MeshStandardMaterial({ color: 0xeee6d6, roughness: 0.9 });
+	for (let k = 0; k < 4; k++) {
+		const arm = new THREE.Group();
+		const beam = new THREE.Mesh(new THREE.BoxGeometry(0.3, 9, 0.2), woodLike());
+		beam.position.y = 4.5;
+		const cloth = new THREE.Mesh(new THREE.BoxGeometry(1.8, 6.5, 0.08), sailMat);
+		cloth.position.set(1.05, 5.3, 0);
+		arm.add(beam, cloth);
+		arm.rotation.z = (k * Math.PI) / 2;
+		sails.add(arm);
+	}
+	mill.add(millBody, cap, sails);
+	mill.position.set(-12, 0, -104);
+	mill.rotation.y = 0.15;
+	group.add(mill);
+
+	// Wooden fence behind the playfield, running past the screen edges.
+	const woodMat = woodLike();
 	const postGeo = new THREE.BoxGeometry(0.22, 1.5, 0.22);
 	const fenceZ = -3;
-	const half = fieldWidth / 2 + 10;
-	for (let x = -half; x <= half; x += 2.2) {
+	const fenceHalf = 70;
+	for (let x = -fenceHalf; x <= fenceHalf; x += 2.2) {
 		const post = new THREE.Mesh(postGeo, woodMat);
 		post.position.set(x, 0.75, fenceZ);
 		post.castShadow = post.receiveShadow = true;
 		group.add(post);
 	}
 	for (const y of [0.55, 1.15]) {
-		const rail = new THREE.Mesh(new THREE.BoxGeometry(half * 2, 0.14, 0.08), woodMat);
+		const rail = new THREE.Mesh(new THREE.BoxGeometry(fenceHalf * 2, 0.14, 0.08), woodMat);
 		rail.position.set(0, y, fenceZ + 0.14);
 		rail.castShadow = rail.receiveShadow = true;
 		group.add(rail);
+	}
+
+	// Hay bales mark both ends of the path: the farmer can't walk past them.
+	const hayMat = new THREE.MeshStandardMaterial({ color: 0xd9b45a, roughness: 1 });
+	const hayEndMat = new THREE.MeshStandardMaterial({ color: 0xc79c45, roughness: 1 });
+	const baleGeo = new THREE.CylinderGeometry(0.85, 0.85, 1.3, 24);
+	for (const side of [-1, 1]) {
+		const stack = new THREE.Group();
+		for (const [dx, y, dz] of [
+			[0, 0.85, -0.5],
+			[0.25, 0.85, -1.9],
+			[0.1, 2.45, -1.2]
+		]) {
+			const bale = new THREE.Mesh(baleGeo, [hayMat, hayEndMat, hayEndMat]);
+			bale.rotation.z = Math.PI / 2;
+			bale.rotation.y = (rng() - 0.5) * 0.3;
+			bale.position.set(side * dx, y, dz);
+			bale.castShadow = bale.receiveShadow = true;
+			stack.add(bale);
+		}
+		stack.position.set(side * (fieldWidth / 2 + 1.3), 0, 0);
+		group.add(stack);
 	}
 
 	// Grass tufts and flowers, instanced.
@@ -213,14 +344,17 @@ export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scener
 	const tufts = new THREE.InstancedMesh(
 		tuftGeo,
 		new THREE.MeshStandardMaterial({ color: 0x5c9a37, roughness: 0.9 }),
-		1400
+		3200
 	);
 	const flowerGeo = new THREE.IcosahedronGeometry(0.09, 1);
 	const flowers = new THREE.InstancedMesh(
 		flowerGeo,
 		new THREE.MeshStandardMaterial({ roughness: 0.6 }),
-		260
+		600
 	);
+	const onPath = (x: number, z: number) =>
+		(Math.abs(z - 0.2) < 1.8 && Math.abs(x) < fieldWidth / 2 + 2.6) ||
+		(Math.abs(x) > fieldWidth / 2 && Math.abs(x) < fieldWidth / 2 + 2.8 && z > -3.2 && z < 0.8);
 	const mtx = new THREE.Matrix4();
 	const q = new THREE.Quaternion();
 	const e = new THREE.Euler();
@@ -229,9 +363,9 @@ export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scener
 	for (let i = 0; i < tufts.count; i++) {
 		let x: number, z: number;
 		do {
-			x = (rng() - 0.5) * (fieldWidth + 30);
-			z = -18 + rng() * 26;
-		} while (Math.abs(z - 0.2) < 1.7 && Math.abs(x) < fieldWidth / 2 + 3);
+			x = (rng() - 0.5) * 140;
+			z = -22 + rng() * 32;
+		} while (onPath(x, z));
 		e.set((rng() - 0.5) * 0.5, rng() * Math.PI, (rng() - 0.5) * 0.5);
 		q.setFromEuler(e);
 		const h = 0.6 + rng() * 0.8;
@@ -242,9 +376,9 @@ export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scener
 	for (let i = 0; i < flowers.count; i++) {
 		let x: number, z: number;
 		do {
-			x = (rng() - 0.5) * (fieldWidth + 30);
-			z = -18 + rng() * 26;
-		} while (Math.abs(z - 0.2) < 1.7 && Math.abs(x) < fieldWidth / 2 + 3);
+			x = (rng() - 0.5) * 140;
+			z = -22 + rng() * 32;
+		} while (onPath(x, z));
 		mtx.compose(v.set(x, 0.12, z), q.identity(), s.setScalar(0.8 + rng() * 0.6));
 		flowers.setMatrixAt(i, mtx);
 		flowers.setColorAt(i, flowerColors[i % flowerColors.length]);
@@ -260,7 +394,7 @@ export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scener
 		emissiveIntensity: 0.25
 	});
 	const clouds: THREE.Group[] = [];
-	for (let i = 0; i < 9; i++) {
+	for (let i = 0; i < 14; i++) {
 		const cloud = new THREE.Group();
 		const n = 4 + Math.floor(rng() * 4);
 		for (let k = 0; k < n; k++) {
@@ -270,7 +404,7 @@ export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scener
 			puff.position.set(k * 2.2 - n, (rng() - 0.3) * 1.2, (rng() - 0.5) * 2);
 			cloud.add(puff);
 		}
-		cloud.position.set(-90 + rng() * 180, 22 + rng() * 22, -60 - rng() * 60);
+		cloud.position.set(-150 + rng() * 300, 22 + rng() * 22, -60 - rng() * 70);
 		cloud.userData.speed = 0.6 + rng() * 1.2;
 		clouds.push(cloud);
 		group.add(cloud);
@@ -289,13 +423,16 @@ export function createScenery(fieldWidth: number, sunDir: THREE.Vector3): Scener
 			cloudMat.color.set(night ? 0x8e9ac0 : 0xffffff);
 			cloudMat.emissive.set(night ? 0x1c2440 : 0xdfeeff);
 			windowMat.emissiveIntensity = night ? 2.2 : 0;
+			houseWindowMat.emissiveIntensity = night ? 1.8 : 0;
+			houseWindowMat.color.set(night ? 0xffd27a : 0xcfe3f2);
 			windowMat.color.set(night ? 0xffd27a : 0xf3efe6);
 		},
 		update(dt) {
 			for (const c of clouds) {
 				c.position.x += c.userData.speed * dt;
-				if (c.position.x > 110) c.position.x = -110;
+				if (c.position.x > 160) c.position.x = -160;
 			}
+			sails.rotation.z -= dt * 0.35;
 		}
 	};
 }
