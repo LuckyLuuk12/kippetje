@@ -14,6 +14,8 @@ const PORTRAIT_SCALE: Record<ChickenKind, number> = {
 	sprinter: 0.96,
 	silkie: 1.02,
 	diver: 1,
+	plof: 1.08,
+	rhode: 1,
 	golden: 1
 };
 

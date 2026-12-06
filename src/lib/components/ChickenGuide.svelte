@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { CHICKEN_TYPES, type ChickenKind, type ChickenType } from '#lib/game/chickens.ts';
-	import { GOLDEN_POINTS } from '#lib/game/rules.ts';
+	import { GOLDEN_POINTS, pointsFor, type Difficulty } from '#lib/game/rules.ts';
 	import type { Messages } from '#lib/i18n/en.ts';
 	import { t } from '#lib/i18n/t.svelte.ts';
 	import ChickenPortrait from './ChickenPortrait.svelte';
 
+	/** Points shown are what this difficulty actually awards. */
+	let { difficulty }: { difficulty: Difficulty } = $props();
 	const m = $derived(t());
+	const pts = (c: ChickenType) => pointsFor(c.bonus ? GOLDEN_POINTS : c.points, difficulty);
 	const types = Object.values(CHICKEN_TYPES).sort((a, b) => a.unlockAt - b.unlockAt);
 
 	// Hovering selects too, and the last chicken stays shown after the pointer leaves.
@@ -20,6 +23,8 @@
 
 	/** Warning or tip shown above the stats, for chickens that need more than a side-step. */
 	function callout(c: ChickenType, g: Messages['guide']) {
+		if (c.heals) return { tone: 'life', title: g.lifeTitle, text: g.lifeText };
+		if (c.explodes) return { tone: 'danger', title: g.explodeTitle, text: g.explodeText };
 		if (c.charges) return { tone: 'danger', title: g.groundTitle, text: g.groundText };
 		if (c.behaviour === 'sprint')
 			return { tone: 'danger', title: g.sprintTitle, text: g.sprintText };
@@ -30,10 +35,11 @@
 	}
 
 	function pointsText(c: ChickenType, g: Messages['guide']) {
-		if (c.bonus) return g.pointsCaught(GOLDEN_POINTS);
-		if (c.behaviour === 'sprint') return g.pointsPassed(c.points);
-		if (c.behaviour === 'bounce') return g.pointsSettled(c.points);
-		return g.pointsLanded(c.points);
+		if (c.heals) return g.pointsLife;
+		if (c.bonus) return g.pointsCaught(pts(c));
+		if (c.behaviour === 'sprint') return g.pointsPassed(pts(c));
+		if (c.behaviour === 'bounce') return g.pointsSettled(pts(c));
+		return g.pointsLanded(pts(c));
 	}
 	const sizeLabel = (c: ChickenType) =>
 		c.scale < 0.8
@@ -55,10 +61,10 @@
 				onfocus={() => (selected = c.kind)}
 				onmouseenter={() => (selected = c.kind)}
 			>
-				<ChickenPortrait kind={c.kind} size={38} />
+				<ChickenPortrait kind={c.kind} size={34} />
 				<span class="name">{m.chickens[c.kind].name}</span>
-				<span class="pts" class:gold={c.bonus}>
-					{c.bonus ? `+${GOLDEN_POINTS}` : `+${c.points}`}
+				<span class="pts" class:gold={c.bonus && !c.heals} class:life={c.heals}>
+					{c.heals ? '+1 ♥' : `+${pts(c)}`}
 				</span>
 			</button>
 		{/each}
@@ -104,7 +110,7 @@
 <style>
 	.guide {
 		display: grid;
-		gap: 0.8rem;
+		gap: 0.6rem;
 		container-type: inline-size;
 	}
 
@@ -145,7 +151,7 @@
 		font-size: 0.78rem;
 		line-height: 1.12;
 		hyphens: auto;
-		overflow-wrap: anywhere;
+		overflow-wrap: break-word;
 		text-align: center;
 	}
 
@@ -155,13 +161,17 @@
 		color: var(--green);
 	}
 
+	.pts.life {
+		color: var(--red);
+	}
+
 	.pts.gold {
 		color: var(--gold-ink);
 	}
 
 	.detail {
 		text-align: left;
-		padding: 0.9rem 1rem;
+		padding: 0.75rem 1rem;
 		border-radius: 16px;
 		border: 2px solid var(--line);
 		background: var(--cream);
@@ -259,6 +269,11 @@
 		color: var(--error-ink);
 	}
 
+	.callout.life {
+		background: var(--error-bg);
+		color: var(--error-ink);
+	}
+
 	.callout.good {
 		background: var(--highlight);
 		color: var(--gold-ink);
@@ -276,16 +291,38 @@
 		}
 	}
 
-	/* Every chicken on one row when there is room, so the panel stays short.
-	   Kept last so it overrides the default grid above. */
+	/* Two even rows on medium widths, every chicken on one row when there is room,
+	   so the panel stays short. Kept last so it overrides the default grid above. */
 	@container (min-width: 520px) {
 		.grid {
-			grid-template-columns: repeat(9, minmax(0, 1fr));
+			grid-template-columns: repeat(6, minmax(0, 1fr));
 			gap: 0.35rem;
 		}
+		/* Compact cards: picture on the left, name and points beside it. */
 		.grid button {
-			padding: 0.45rem 0.1rem 0.4rem;
+			grid-template-columns: auto minmax(0, 1fr);
+			align-items: center;
+			justify-items: start;
+			column-gap: 0.3rem;
+			row-gap: 0;
+			padding: 0.25rem 0.35rem;
 			border-radius: 12px;
+			text-align: left;
+		}
+		.grid button > :first-child {
+			grid-row: span 2;
+		}
+		.grid .name {
+			text-align: left;
+			align-self: end;
+		}
+		.grid .pts {
+			align-self: start;
+		}
+	}
+	@container (min-width: 900px) {
+		.grid {
+			grid-template-columns: repeat(11, minmax(0, 1fr));
 		}
 	}
 </style>

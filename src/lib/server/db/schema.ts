@@ -40,7 +40,9 @@ export const gameRun = sqliteTable(
 		/** easy | normal | hard | insane: each has its own leaderboard. */
 		difficulty: text('difficulty').notNull().default('normal'),
 		/** Seed code the chickens were generated from; replaying it gives the same rain. */
-		seed: text('seed')
+		seed: text('seed'),
+		/** Comma-separated cheat-detection flags reported by the client (see game/integrity.ts). */
+		flags: text('flags')
 	},
 	(t) => [
 		index('game_run_score_idx').on(t.difficulty, t.score),

@@ -5,6 +5,7 @@ import {
 	acquireFadeSet,
 	applyFadeSet,
 	createChicken,
+	createSkeleton,
 	disposeChickenTemplates,
 	releaseFadeSet,
 	type FadeSet,
@@ -12,15 +13,18 @@ import {
 	type ChickenRig,
 	type ChickenType
 } from './chickens';
+import { IntegrityWatch, type IntegrityFlag } from './integrity';
 import { createPlayer, type PlayerRig } from './player';
 import { createScenery, type Scenery, type Theme } from './scenery';
 import {
 	DIFFICULTIES,
+	GOLDEN_GAP,
 	GOLDEN_POINTS,
 	FIELD_WIDTH,
 	MIN_SPAWN_INTERVAL,
 	SPAWN_SCALE,
 	POINTS_PER_SECOND,
+	MAX_DODGE_POINTS,
 	pointsFor,
 	seededRandom,
 	type Difficulty,
@@ -52,11 +56,24 @@ const BOUNCE_KEEP = 0.72;
 const SPRINT_START_Z = -32;
 const SPRINT_APPROACH_SPEED = 20;
 const SPRINT_WAIT = 0.45;
-/** Keep rare chickens from stacking up. */
-const GOLDEN_GAP = 6;
 /** Seconds a landed (harmless) chicken takes to shrink and fade away. */
 const FADE_TIME = 1;
 const SPRINT_GAP = 4;
+/** Plofkip blast: the small inner radius hurts the farmer, the big outer one zaps chickens. */
+const BLAST_DAMAGE_RADIUS = 2.5;
+const BLAST_KILL_RADIUS = 8;
+/**
+ * At most this many plofkips in the air at once; more would keep clearing the sky for you.
+ * Counted from spawn and predicted landing times, so a seed always plays out the same.
+ */
+const MAX_PLOFKIPS_AIRBORNE = 2;
+/** The extra-life chicken: only when a life is missing, and at most once per this many seconds. */
+const LIFE_GAP = 20;
+/** Zapped chickens flash as a skeleton this long, then crumble away a moment later. */
+const ZAP_TIME = 0.5;
+const ZAP_GONE = 0.06;
+/** Highest the farmer can ever be (a full jump peaks well below this). */
+const PLAYER_MAX_Y = PLAYER_MIN_Y + 6;
 
 export type RunOptions = { seed: string; difficulty: Difficulty };
 
@@ -70,9 +87,13 @@ export type SoundEvent =
 	| { type: 'crow'; pan: number }
 	| { type: 'hit'; kind: ChickenKind; pan: number }
 	| { type: 'golden'; pan: number }
+	| { type: 'life'; pan: number }
 	| { type: 'boing'; pan: number; strength: number }
 	| { type: 'whistle'; pan: number }
 	| { type: 'dash'; pan: number }
+	| { type: 'boom'; pan: number }
+	| { type: 'tick'; pan: number; urgency: number }
+	| { type: 'zap'; pan: number }
 	| { type: 'gameover' };
 
 export interface GameStats {
@@ -81,6 +102,8 @@ export interface GameStats {
 	lives: number;
 	dodged: number;
 	golden: number;
+	/** Cheat-detection flags, filled in when the run ends. */
+	flags?: IntegrityFlag[];
 }
 
 export interface Popup {
@@ -89,7 +112,7 @@ export interface Popup {
 	y: number;
 	/** Points text such as "+15"; empty for hits, which the UI labels itself. */
 	text: string;
-	kind: 'points' | 'golden' | 'hit' | 'ko' | 'warn';
+	kind: 'points' | 'golden' | 'life' | 'hit' | 'ko' | 'warn';
 }
 
 export interface GameCallbacks {
@@ -100,7 +123,8 @@ export interface GameCallbacks {
 	onSound?(event: SoundEvent): void;
 }
 
-type ChickenPhase = 'fall' | 'bounce' | 'approach' | 'sprint' | 'run' | 'charge' | 'kicked';
+type ChickenPhase =
+	'fall' | 'bounce' | 'approach' | 'sprint' | 'run' | 'charge' | 'kicked' | 'zapped' | 'exploded';
 
 interface Chicken {
 	type: ChickenType;
@@ -124,6 +148,20 @@ interface Chicken {
 	fade: number;
 	fadeSet: FadeSet | null;
 	shadowOff: boolean;
+	/** Seconds since a blast zapped it, and the skeleton it flashes. */
+	zap: number;
+	skeleton: THREE.Object3D | null;
+	/** Red circle on the ground under a falling plofkip: where its blast will hurt. */
+	marker: THREE.Object3D | null;
+	/** Seconds until a falling plofkip's next tick. */
+	tick: number;
+}
+
+/** One reusable explosion effect: a fireball and a ground shock wave. */
+interface Blast {
+	fire: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+	wave: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+	t: number;
 }
 
 interface Particle {
@@ -218,6 +256,9 @@ export class ChickenGame {
 	/** Run time of the next spawn; scheduled ahead so frame rate never changes the rain. */
 	private nextSpawnAt = 0;
 	private lastGoldenAt = -Infinity;
+	private lastLifeAt = -Infinity;
+	/** Predicted landing times of plofkips that are (or were) in the air. */
+	private plofLandings: number[] = [];
 	private lastSprintAt = -Infinity;
 	private rng: () => number = Math.random;
 	private settings: DifficultySettings = DIFFICULTIES.normal;
@@ -229,6 +270,16 @@ export class ChickenGame {
 	private invuln = 0;
 	private shake = 0;
 	private lastStatsEmit = 0;
+	private blasts: Blast[] = [];
+	private nextBlast = 0;
+	private markerTemplate: THREE.Group;
+	private markerMats: THREE.MeshBasicMaterial[] = [];
+	private blastCenter = new THREE.Vector3();
+	// Cheat detection, checked a few times per second while playing.
+	private integrity = new IntegrityWatch();
+	private integrityTimer = 0;
+	private wallPlayed = 0;
+	private lastWall = 0;
 	private hemi: THREE.HemisphereLight;
 	private sun: THREE.DirectionalLight;
 
@@ -300,6 +351,50 @@ export class ChickenGame {
 		}
 		this.scene.add(this.particleMesh);
 
+		// Plofkip effects, built once and reused so explosions never allocate or compile.
+		const fireGeo = new THREE.SphereGeometry(1, 24, 16);
+		const waveGeo = new THREE.RingGeometry(0.86, 1, 64);
+		waveGeo.rotateX(-Math.PI / 2);
+		for (let i = 0; i < 3; i++) {
+			const fire = new THREE.Mesh(
+				fireGeo,
+				new THREE.MeshBasicMaterial({ color: 0xffa531, transparent: true, depthWrite: false })
+			);
+			const wave = new THREE.Mesh(
+				waveGeo,
+				new THREE.MeshBasicMaterial({
+					color: 0xfff0c8,
+					transparent: true,
+					depthWrite: false,
+					side: THREE.DoubleSide
+				})
+			);
+			fire.visible = wave.visible = false;
+			this.scene.add(fire, wave);
+			this.blasts.push({ fire, wave, t: 1 });
+		}
+		const discMat = new THREE.MeshBasicMaterial({
+			color: 0xff3b2f,
+			transparent: true,
+			opacity: 0.16,
+			depthWrite: false
+		});
+		const edgeMat = new THREE.MeshBasicMaterial({
+			color: 0xff3b2f,
+			transparent: true,
+			opacity: 0.6,
+			depthWrite: false
+		});
+		this.markerMats = [discMat, edgeMat];
+		const disc = new THREE.Mesh(new THREE.CircleGeometry(BLAST_DAMAGE_RADIUS, 48), discMat);
+		const edge = new THREE.Mesh(
+			new THREE.RingGeometry(BLAST_DAMAGE_RADIUS - 0.12, BLAST_DAMAGE_RADIUS, 48),
+			edgeMat
+		);
+		this.markerTemplate = new THREE.Group();
+		this.markerTemplate.add(disc, edge);
+		this.markerTemplate.rotation.x = -Math.PI / 2;
+
 		this.resizeObserver = new ResizeObserver(() => this.resize());
 		this.resizeObserver.observe(canvas.parentElement ?? canvas);
 		this.resize();
@@ -328,6 +423,8 @@ export class ChickenGame {
 		this.runTime = 0;
 		this.nextSpawnAt = 0.6;
 		this.lastGoldenAt = -Infinity;
+		this.lastLifeAt = -Infinity;
+		this.plofLandings.length = 0;
 		this.lastSprintAt = -Infinity;
 		this.lives = this.settings.lives;
 		this.dodged = 0;
@@ -335,6 +432,10 @@ export class ChickenGame {
 		this.dodgePoints = 0;
 		this.invuln = 0;
 		this.resetPlayer();
+		this.integrity.begin();
+		this.integrityTimer = 0;
+		this.wallPlayed = 0;
+		this.lastWall = Date.now();
 		this.setState('playing');
 		this.emitStats();
 	}
@@ -381,6 +482,7 @@ export class ChickenGame {
 
 	destroy() {
 		cancelAnimationFrame(this.raf);
+		this.integrity.end();
 		this.resizeObserver.disconnect();
 		window.removeEventListener('keydown', this.onKeyDown);
 		window.removeEventListener('keyup', this.onKeyUp);
@@ -393,6 +495,7 @@ export class ChickenGame {
 
 		const geos = new Set<THREE.BufferGeometry>();
 		const mats = new Set<THREE.Material>();
+		this.scene.add(this.markerTemplate);
 		this.scene.traverse((o) => {
 			if (o instanceof THREE.Mesh) {
 				const mesh = o as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
@@ -526,6 +629,11 @@ export class ChickenGame {
 		const raw = (now - this.lastTime) / 1000;
 		const dt = Math.min(raw, 1 / 30);
 		this.lastTime = now;
+		// Real time spent playing, from a second clock, to catch sped-up game time.
+		const wall = Date.now();
+		if (this.state === 'playing')
+			this.wallPlayed += Math.min(Math.max(wall - this.lastWall, 0), 1000);
+		this.lastWall = wall;
 		if (this.state === 'playing') this.trackPerformance(raw);
 		if (this.state === 'paused') {
 			this.renderer.render(this.scene, this.camera);
@@ -563,8 +671,13 @@ export class ChickenGame {
 		this.updatePlayer(dt);
 		this.updateChickens(dt);
 		this.updateParticles(dt);
+		this.updateBlasts(dt);
 		this.updateCamera(dt);
 
+		if (playing && (this.integrityTimer -= dt) <= 0) {
+			this.integrityTimer = 0.5;
+			this.checkIntegrity();
+		}
 		if (playing && this.clockTime - this.lastStatsEmit > 0.1) this.emitStats();
 	}
 
@@ -618,7 +731,12 @@ export class ChickenGame {
 		const pool = Object.values(CHICKEN_TYPES).filter(
 			(c) =>
 				c.unlockAt <= t &&
-				!(c.bonus && (attract || at - this.lastGoldenAt < GOLDEN_GAP)) &&
+				!(c.bonus && !c.heals && (attract || at - this.lastGoldenAt < GOLDEN_GAP)) &&
+				!(
+					c.heals &&
+					(attract || this.lives >= this.settings.lives || at - this.lastLifeAt < LIFE_GAP)
+				) &&
+				!(c.explodes && this.plofkipsAirborne(at) >= MAX_PLOFKIPS_AIRBORNE) &&
 				!(c.behaviour === 'sprint' && at - this.lastSprintAt < SPRINT_GAP)
 		);
 		const total = pool.reduce((s, c) => s + c.weight, 0);
@@ -628,6 +746,12 @@ export class ChickenGame {
 			if (r <= 0) return c.kind;
 		}
 		return 'hen';
+	}
+
+	private plofkipsAirborne(at: number) {
+		let n = 0;
+		for (const t of this.plofLandings) if (t > at) n++;
+		return n;
 	}
 
 	private spawn(kind: ChickenKind, rand: () => number, at: number) {
@@ -659,7 +783,11 @@ export class ChickenGame {
 			squash: 0,
 			fade: 0,
 			fadeSet: null,
-			shadowOff: false
+			shadowOff: false,
+			zap: 0,
+			skeleton: null,
+			marker: null,
+			tick: 0
 		};
 
 		if (type.behaviour === 'sprint') {
@@ -677,7 +805,17 @@ export class ChickenGame {
 			c.pos.set(x, SPAWN_Y, 0);
 			c.baseX = x;
 			c.vel.set(0, -type.speed * speed, 0);
-			if (type.bonus) this.lastGoldenAt = at;
+			if (type.heals) this.lastLifeAt = at;
+			else if (type.bonus) this.lastGoldenAt = at;
+			if (type.explodes) {
+				// Remember when it will land (plus a little slack) for the airborne limit.
+				const fall = (SPAWN_Y - 0.75 * type.scale) / (type.speed * speed);
+				this.plofLandings = this.plofLandings.filter((t) => t > at);
+				this.plofLandings.push(at + fall + 0.2);
+				c.marker = this.markerTemplate.clone();
+				c.marker.position.set(x, 0.04, 0);
+				this.scene.add(c.marker);
+			}
 		}
 
 		rig.root.position.copy(c.pos);
@@ -829,6 +967,24 @@ export class ChickenGame {
 				rig.wingR.rotation.x = -wing;
 				rig.legs.rotation.z = Math.sin(t * 5) * 0.25;
 				rig.head.rotation.z = Math.sin(t * 3) * 0.15;
+				if (c.marker) {
+					// Grows to its full (true) size as the plofkip comes down.
+					const k = THREE.MathUtils.clamp(1 - (pos.y - 0.75 * s) / (SPAWN_Y - 0.75 * s), 0, 1);
+					c.marker.position.x = pos.x;
+					c.marker.scale.setScalar(0.35 + 0.65 * k);
+					// A bomb ticking faster and faster as it comes down (only during a run).
+					if (playing && (c.tick -= dt) <= 0) {
+						c.tick = 0.5 - 0.38 * k;
+						this.callbacks.onSound?.({ type: 'tick', pan: pos.x / (FIELD_W / 2), urgency: k });
+					}
+				}
+				if (rig.spark) rig.spark.scale.setScalar(0.06 + Math.random() * 0.05);
+				if (rig.heart) {
+					// Heartbeat: two quick pulses per second, facing the camera.
+					const beat = Math.max(0, Math.sin(t * 12)) ** 4 * 0.25;
+					rig.heart.scale.setScalar(1 + beat);
+					rig.heart.rotation.y = -rig.root.rotation.y;
+				}
 				const diving = type.behaviour === 'dive' && c.age > 0.7;
 				const tilt = diving ? -0.9 : Math.sin(t * 2) * 0.25;
 				rig.root.rotation.set(
@@ -841,7 +997,10 @@ export class ChickenGame {
 				if (playing && this.lives > 0) {
 					const r = type.radius * s + PLAYER_RADIUS;
 					if (pos.distanceToSquared(playerCenter) < r * r) {
-						if (type.bonus) {
+						if (type.heals) {
+							this.catchLife(c);
+							remove = true;
+						} else if (type.bonus) {
 							this.catchGolden(c);
 							remove = true;
 						} else if (this.invuln <= 0) {
@@ -973,6 +1132,23 @@ export class ChickenGame {
 					rig.root.traverse((o) => (o.castShadow = false));
 				}
 				if (k >= 1 || Math.abs(pos.x) > FIELD_W / 2 + 8) remove = true;
+			} else if (c.phase === 'zapped') {
+				// X-ray flash: chicken and skeleton take turns, then it crumbles to ash.
+				c.zap += dt;
+				const inner = rig.root.children[0];
+				if (c.zap < ZAP_TIME) {
+					const bones = Math.floor(c.zap * 20) % 2 === 0;
+					if (c.skeleton) c.skeleton.visible = bones;
+					inner.visible = !bones;
+				} else {
+					if (rig.root.visible) {
+						rig.root.visible = false;
+						this.puff(pos, 0x55504a, 10, 0.6);
+					}
+					if (c.zap >= ZAP_TIME + ZAP_GONE) remove = true;
+				}
+			} else if (c.phase === 'exploded') {
+				remove = true;
 			} else {
 				// Kicked: tumbling away under gravity.
 				vel.y -= 22 * dt;
@@ -985,6 +1161,10 @@ export class ChickenGame {
 			}
 
 			rig.root.position.copy(pos);
+			if (c.phase === 'zapped') {
+				rig.root.position.x += (Math.random() - 0.5) * 0.12;
+				rig.root.position.y += (Math.random() - 0.5) * 0.12;
+			}
 			if (c.squash > 0.01 || type.behaviour === 'bounce' || c.fadeSet) {
 				c.squash *= Math.exp(-dt * 9);
 				const b = s * (c.fadeSet ? 1 - 0.6 * Math.min(1, c.fade / FADE_TIME) : 1);
@@ -998,6 +1178,11 @@ export class ChickenGame {
 	private land(c: Chicken, speed: number) {
 		const { pos, vel, type } = c;
 		const pan = pos.x / (FIELD_W / 2);
+		if (type.explodes) {
+			this.award(c);
+			this.explode(c);
+			return;
+		}
 		if (type.charges && this.state !== 'over') {
 			c.phase = 'charge';
 			c.facing = this.playerPos.x >= pos.x ? 1 : -1;
@@ -1026,6 +1211,7 @@ export class ChickenGame {
 	private removeChicken(i: number) {
 		const c = this.chickens[i];
 		this.scene.remove(c.rig.root);
+		this.dropMarker(c);
 		if (c.fadeSet) releaseFadeSet(c.type.kind, c.fadeSet);
 		this.chickens.splice(i, 1);
 	}
@@ -1045,9 +1231,13 @@ export class ChickenGame {
 			sets.push([kind, set]);
 			holder.add(solid.root, faded.root);
 		}
+		holder.add(createSkeleton(), this.markerTemplate);
+		for (const b of this.blasts) b.fire.visible = b.wave.visible = true;
 		this.scene.add(holder);
 		this.renderer.compile(this.scene, this.camera);
 		this.scene.remove(holder);
+		holder.remove(this.markerTemplate);
+		for (const b of this.blasts) b.fire.visible = b.wave.visible = false;
 		for (const [kind, set] of sets) releaseFadeSet(kind, set);
 	}
 
@@ -1071,30 +1261,163 @@ export class ChickenGame {
 	}
 
 	private hitPlayer(c: Chicken) {
-		this.lives--;
-		this.invuln = INVULN_TIME;
-		this.shake = 0.6;
 		c.phase = 'kicked';
+		this.dropMarker(c);
 		const away = Math.sign(c.pos.x - this.playerPos.x) || 1;
 		c.vel.set(away * (7 + Math.random() * 3), 9, 2);
 		c.spin = away * (8 + Math.random() * 6);
-		const look = CHICKEN_TYPES[c.type.kind];
-		this.puff(c.pos, new THREE.Color(look.swatch).getHex(), 26, 1.2);
-		this.popup(c.pos, '', this.lives > 0 ? 'hit' : 'ko');
-		this.callbacks.onSound?.({ type: 'hit', kind: c.type.kind, pan: c.pos.x / (FIELD_W / 2) });
+		this.puff(c.pos, new THREE.Color(c.type.swatch).getHex(), 26, 1.2);
+		this.damagePlayer(c.pos, c.type.kind);
+	}
+
+	/** Costs a life and knocks the farmer away from `from`; ends the run on the last life. */
+	private damagePlayer(from: THREE.Vector3, kind: ChickenKind) {
+		this.lives--;
+		this.invuln = INVULN_TIME;
+		this.shake = Math.max(this.shake, 0.6);
+		this.popup(from, '', this.lives > 0 ? 'hit' : 'ko');
+		this.callbacks.onSound?.({ type: 'hit', kind, pan: from.x / (FIELD_W / 2) });
 		// Knock the farmer back a little.
+		const away = Math.sign(from.x - this.playerPos.x) || 1;
 		this.playerVel.x -= away * 6;
 		this.emitStats();
 
 		if (this.lives <= 0) {
 			this.setState('over');
+			this.integrity.end();
 			this.playerVel.y = Math.max(this.playerVel.y, 6);
 			this.invuln = 0;
 			this.callbacks.onSound?.({ type: 'gameover' });
-			const stats = this.stats;
+			const stats = { ...this.stats, flags: this.integrity.list };
 			this.callbacks.onStats?.(stats);
 			this.callbacks.onGameOver?.(stats);
 		}
+	}
+
+	/**
+	 * A plofkip hits the ground. Close by it hurts the farmer; the much larger blast wave
+	 * zaps every other chicken in range, in the air too. Zapped chickens that had not been
+	 * scored yet still give their points.
+	 */
+	private explode(c: Chicken) {
+		c.phase = 'exploded';
+		this.dropMarker(c);
+		const center = this.blastCenter.set(c.pos.x, 0.5, 0);
+		const pan = center.x / (FIELD_W / 2);
+
+		if (this.state === 'playing' && this.lives > 0 && this.invuln <= 0) {
+			const r = BLAST_DAMAGE_RADIUS + PLAYER_RADIUS;
+			if (this.playerCenter.distanceToSquared(center) < r * r) {
+				this.damagePlayer(center, c.type.kind);
+				this.playerVel.y = Math.max(this.playerVel.y, 7);
+			}
+		}
+
+		let zapped = 0;
+		for (const o of this.chickens) {
+			if (o === c || o.phase === 'zapped' || o.phase === 'exploded' || o.phase === 'kicked') {
+				continue;
+			}
+			const r = BLAST_KILL_RADIUS + o.type.radius * o.type.scale;
+			if (o.pos.distanceToSquared(center) >= r * r) continue;
+			// Not scored yet (still falling, bouncing or sprinting): score it now.
+			if (o.phase === 'fall' || o.phase === 'bounce' || o.phase === 'sprint') this.award(o);
+			this.zap(o);
+			zapped++;
+		}
+
+		const b = this.blasts[this.nextBlast];
+		this.nextBlast = (this.nextBlast + 1) % this.blasts.length;
+		b.t = 0;
+		b.fire.position.copy(center);
+		b.wave.position.set(center.x, 0.06, 0);
+		b.fire.visible = b.wave.visible = true;
+
+		this.shake = Math.max(this.shake, 0.5);
+		this.puff(center, 0xff9a2e, 34, 2.2);
+		this.puff(center, 0x6b625a, 18, 1.4);
+		this.callbacks.onSound?.({ type: 'boom', pan });
+		if (zapped > 0) this.callbacks.onSound?.({ type: 'zap', pan });
+	}
+
+	/** Freezes a chicken and swaps in its x-ray skeleton for a moment. */
+	private zap(c: Chicken) {
+		c.phase = 'zapped';
+		c.zap = 0;
+		c.vel.set(0, 0, 0);
+		this.dropMarker(c);
+		c.skeleton = createSkeleton();
+		c.rig.root.add(c.skeleton);
+	}
+
+	private dropMarker(c: Chicken) {
+		if (!c.marker) return;
+		this.scene.remove(c.marker);
+		c.marker = null;
+	}
+
+	/** Fireball and shock wave of recent explosions. */
+	private updateBlasts(dt: number) {
+		for (const b of this.blasts) {
+			// The wave outlives the fireball, so keep going until both are done.
+			if (!b.fire.visible && !b.wave.visible) continue;
+			b.t += dt;
+			const fireK = Math.min(1, b.t / 0.35);
+			const waveK = Math.min(1, b.t / 0.45);
+			b.fire.scale.setScalar(0.4 + (BLAST_DAMAGE_RADIUS - 0.4) * Math.sqrt(fireK));
+			b.fire.material.opacity = 0.9 * (1 - fireK);
+			b.fire.material.color.setHSL(0.09 - 0.05 * fireK, 1, 0.6 - 0.2 * fireK);
+			b.wave.scale.setScalar(0.5 + (BLAST_KILL_RADIUS - 0.5) * (1 - (1 - waveK) ** 2));
+			b.wave.material.opacity = 0.75 * (1 - waveK);
+			if (fireK >= 1) b.fire.visible = false;
+			if (waveK >= 1) b.wave.visible = false;
+		}
+		// The danger circles pulse together.
+		const pulse = 0.5 + 0.5 * Math.sin(this.clockTime * 10);
+		this.markerMats[0].opacity = 0.1 + 0.1 * pulse;
+		this.markerMats[1].opacity = 0.45 + 0.35 * pulse;
+	}
+
+	/**
+	 * Cheap sanity checks on the run (twice a second): the farmer stays in the field, the
+	 * counters are possible, and game time never runs ahead of real time.
+	 */
+	private checkIntegrity() {
+		const p = this.playerPos;
+		const halfW = FIELD_W / 2 - 0.7;
+		if (
+			!Number.isFinite(p.x) ||
+			!Number.isFinite(p.y) ||
+			Math.abs(p.x) > halfW + 0.01 ||
+			p.y < PLAYER_MIN_Y - 0.01 ||
+			p.y > PLAYER_MAX_Y ||
+			p.z !== 0
+		) {
+			this.integrity.flag('bounds');
+		}
+		const maxDodge = pointsFor(MAX_DODGE_POINTS, this.difficultyId);
+		if (
+			!Number.isInteger(this.lives) ||
+			this.lives < 0 ||
+			this.lives > this.settings.lives ||
+			this.dodgePoints > this.dodged * maxDodge ||
+			!Number.isFinite(this.runTime)
+		) {
+			this.integrity.flag('state');
+		}
+		// Game time can lag behind real time (slow frames are capped) but never lead it.
+		if (this.runTime > (this.wallPlayed / 1000) * 1.1 + 1) this.integrity.flag('clock');
+		if (Math.floor(this.runTime) % 5 === 0) this.integrity.checkDevtools();
+	}
+
+	/** The Rhode Island Red: one life back (never above the difficulty's maximum). */
+	private catchLife(c: Chicken) {
+		this.lives = Math.min(this.settings.lives, this.lives + 1);
+		this.scene.remove(c.rig.root);
+		this.puff(c.pos, 0xff4d5e, 30, 1.4);
+		this.popup(c.pos, '+1 ♥', 'life');
+		this.callbacks.onSound?.({ type: 'life', pan: c.pos.x / (FIELD_W / 2) });
+		this.emitStats();
 	}
 
 	private catchGolden(c: Chicken) {

@@ -8,6 +8,10 @@ import type { SoundEvent } from './engine';
  */
 
 const STORAGE_KEY = 'kippetje:audio';
+const MUSIC_GAIN = 0.32;
+/** Music tempo at the start of a run and the most it ever speeds up to. */
+const BPM_MIN = 108;
+const BPM_MAX = 140;
 
 export interface AudioSettings {
 	music: boolean;
@@ -86,6 +90,8 @@ export class GameAudio {
 	private intensity = 0;
 	private timer: ReturnType<typeof setInterval> | null = null;
 	private nextStepTime = 0;
+	/** Alternates the plofkip tick between two pitches (tick, tock). */
+	private tickTock = false;
 	private step = 0;
 	private phrases = [composePhrase(11), composePhrase(23)];
 
@@ -102,14 +108,18 @@ export class GameAudio {
 
 	/** Must be called from a user gesture (click / key press) before anything is audible. */
 	unlock() {
-		if (!this.ctx) this.build();
+		if (!this.ctx) {
+			this.build();
+			// A run may already be going (e.g. started before the first gesture reached us).
+			if (this.mood !== 'off') this.startLoop();
+		}
 		if (this.ctx?.state === 'suspended') void this.ctx.resume();
 	}
 
 	setMusic(on: boolean) {
 		this.settings.music = on;
 		this.save();
-		if (this.ctx) this.ramp(this.musicBus.gain, on ? 0.32 : 0, 0.3);
+		if (this.ctx) this.ramp(this.musicBus.gain, on ? MUSIC_GAIN : 0, 0.3);
 	}
 
 	setSfx(on: boolean) {
@@ -131,13 +141,7 @@ export class GameAudio {
 		const now = this.ctx.currentTime;
 		if (mood === 'play') {
 			this.musicFilter.frequency.setTargetAtTime(18000, now, 0.1);
-			if (prev === 'off') {
-				this.step = 0;
-				this.nextStepTime = now + 0.1;
-				this.musicBus.gain.cancelScheduledValues(now);
-				this.musicBus.gain.setValueAtTime(this.settings.music ? 0.32 : 0, now);
-				this.timer ??= setInterval(() => this.schedule(), 25);
-			}
+			if (prev === 'off') this.startLoop();
 		} else if (mood === 'paused') {
 			this.musicFilter.frequency.setTargetAtTime(500, now, 0.15);
 		} else {
@@ -167,12 +171,20 @@ export class GameAudio {
 				return this.hit(t, e.kind, e.pan);
 			case 'golden':
 				return this.golden(t, e.pan);
+			case 'life':
+				return this.life(t, e.pan);
 			case 'boing':
 				return this.boing(t, e.pan, e.strength);
 			case 'whistle':
 				return this.whistle(t, e.pan);
 			case 'dash':
 				return this.dash(t, e.pan);
+			case 'tick':
+				return this.tick(t, e.pan, e.urgency);
+			case 'boom':
+				return this.boom(t, e.pan);
+			case 'zap':
+				return this.zap(t, e.pan);
 			case 'gameover':
 				return this.gameOver(t);
 		}
@@ -456,6 +468,57 @@ export class GameAudio {
 		}
 	}
 
+	/** Clock-like tick of a falling plofkip; higher and louder the closer it is to the ground. */
+	private tick(t: number, pan: number, urgency: number) {
+		const ctx = this.ctx!;
+		const dest = this.out(pan, 0.05);
+		this.tickTock = !this.tickTock;
+		const f = (this.tickTock ? 1900 : 1500) * (1 + urgency * 0.35);
+		const o = this.osc('square', f, t, 0.04);
+		const g = ctx.createGain();
+		this.env(g, t, 0.05 + urgency * 0.07, 0.002, 0.035);
+		o.connect(this.filter('bandpass', f, 3))
+			.connect(g)
+			.connect(dest);
+		// Woody click underneath, like a wind-up timer.
+		const gn = ctx.createGain();
+		this.env(gn, t, 0.08 + urgency * 0.06, 0.001, 0.02);
+		this.noiseSrc(t, 0.03).connect(this.filter('highpass', 3000)).connect(gn).connect(dest);
+	}
+
+	/** Plofkip explosion: a sub-bass thump under a burst of rumbling noise. */
+	private boom(t: number, pan: number) {
+		const ctx = this.ctx!;
+		const dest = this.out(pan, 0.35);
+		const g = ctx.createGain();
+		this.env(g, t, 0.9, 0.004, 0.6);
+		const o = this.osc('sine', 120, t, 0.65);
+		o.frequency.exponentialRampToValueAtTime(32, t + 0.5);
+		o.connect(g).connect(dest);
+		const f = this.filter('lowpass', 2400, 0.7);
+		f.frequency.setValueAtTime(2400, t);
+		f.frequency.exponentialRampToValueAtTime(180, t + 0.8);
+		const gn = ctx.createGain();
+		this.env(gn, t, 0.75, 0.003, 0.85);
+		this.noiseSrc(t, 0.9).connect(f).connect(gn).connect(dest);
+	}
+
+	/** Cartoon electrocution buzz for chickens caught in the blast. */
+	private zap(t: number, pan: number) {
+		const ctx = this.ctx!;
+		const dest = this.out(pan, 0.1);
+		const o = this.osc('sawtooth', 110, t + 0.04, 0.45);
+		const lfo = this.osc('square', 28, t + 0.04, 0.45);
+		const lg = ctx.createGain();
+		lg.gain.value = 45;
+		lfo.connect(lg).connect(o.frequency);
+		const g = ctx.createGain();
+		this.env(g, t + 0.04, 0.16, 0.01, 0.42);
+		o.connect(this.filter('bandpass', 1400, 1.2))
+			.connect(g)
+			.connect(dest);
+	}
+
 	/** Whoosh as the sprinter takes off across the field. */
 	private dash(t: number, pan: number) {
 		const ctx = this.ctx!;
@@ -490,6 +553,11 @@ export class GameAudio {
 			.connect(this.out(pan, 0.5));
 	}
 
+	/** Rising, warm arpeggio: a life comes back. */
+	private life(t: number, pan: number) {
+		[67, 71, 74, 79].forEach((n, i) => this.bell(t + i * 0.07, midi(n), 0.45, 0.13, pan));
+	}
+
 	private gameOver(t: number) {
 		const ctx = this.ctx!;
 		const dest = this.out(0, 0.3);
@@ -519,8 +587,23 @@ export class GameAudio {
 
 	// ------------------------------------------------------------ music
 
+	/** Starts the music loop from the first bar. */
+	private startLoop() {
+		const ctx = this.ctx!;
+		const now = ctx.currentTime;
+		this.step = 0;
+		this.nextStepTime = now + 0.1;
+		this.musicBus.gain.cancelScheduledValues(now);
+		this.musicBus.gain.setValueAtTime(this.settings.music ? MUSIC_GAIN : 0, now);
+		this.timer ??= setInterval(() => this.schedule(), 25);
+	}
+
+	/**
+	 * Tempo follows the run: relaxed at the start, building up as it gets hectic, and capped
+	 * so a long run never turns into a frantic blur.
+	 */
 	private bpm() {
-		return 116 + this.intensity * 18;
+		return BPM_MIN + this.intensity * (BPM_MAX - BPM_MIN);
 	}
 
 	private schedule() {

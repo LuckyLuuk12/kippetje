@@ -5,6 +5,8 @@
  */
 export const POINTS_PER_SECOND = 10;
 export const GOLDEN_POINTS = 100;
+/** Golden chickens spawn at least this many seconds apart. */
+export const GOLDEN_GAP = 6;
 /** Highest points a single dodged chicken can give. */
 export const MAX_DODGE_POINTS = 35;
 /** Width of the walkable field in world units; the same on every screen, so runs are comparable. */

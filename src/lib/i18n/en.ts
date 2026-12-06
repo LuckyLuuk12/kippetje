@@ -86,11 +86,23 @@ export const en = {
 			detail:
 				'Hangs in the air lazily for a moment, then tips forward and dives at high speed. Move away as soon as it starts tipping.'
 		},
+		plof: {
+			name: 'Plofkip',
+			blurb: 'Fat, slow, and explodes on landing.',
+			detail:
+				'A fat broiler with a lit fuse. It explodes on landing, and its blast wave wipes out every chicken nearby, even in the air.'
+		},
+		rhode: {
+			name: 'Rhode Island Red',
+			blurb: 'Rare! Catch it for an extra life.',
+			detail:
+				'A real breed with deep mahogany-red feathers and a glowing heart. Catch it to get one life back.'
+		},
 		golden: {
 			name: 'Golden Chicken',
-			blurb: 'Rare! Catch it for +100.',
+			blurb: 'Rare! Catch it for bonus points.',
 			detail:
-				'Rare and shiny. This one you want to touch: walk or jump into it to catch it for +100 points. It never costs a life.'
+				'Rare and shiny. This one you want to touch: walk or jump into it to catch it for bonus points. It never costs a life.'
 		}
 	} as Record<ChickenKind, { name: string; blurb: string; detail: string }>,
 	guide: {
@@ -116,6 +128,11 @@ export const en = {
 			'A whistle and a small chicken in the distance mean a sprint is coming. When it dashes across, jump over it.',
 		pointsSettled: (n: number) => `+${n} when it settles`,
 		pointsPassed: (n: number) => `+${n} when it has run past`,
+		explodeTitle: 'Explodes on landing!',
+		explodeText: 'Stay out of the red circle or jump. Wiped-out chickens still give their points.',
+		lifeTitle: 'Catch this one for a life!',
+		lifeText: 'Only appears, rarely, when you are missing a life.',
+		pointsLife: '+1 life when caught',
 		catchTitle: 'Catch this one!',
 		catchText: 'Touching the golden chicken is good: it gives points instead of costing a life.'
 	},
@@ -130,7 +147,7 @@ export const en = {
 			'Dodge the falling chickens. Run out of lives and it is game over.',
 			'Every chicken that gets past you gives points, plus 10 for every second you survive.',
 			'Roosters and sprinters run along the ground: jump over them!',
-			'Catch the golden chicken for a +100 bonus.'
+			'Catch the golden chicken for bonus points.'
 		]
 	},
 	bonus: 'bonus',

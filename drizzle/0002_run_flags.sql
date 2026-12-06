@@ -1,0 +1,1 @@
+ALTER TABLE `game_run` ADD `flags` text;

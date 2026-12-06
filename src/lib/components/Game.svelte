@@ -51,6 +51,8 @@
 
 	let canvas: HTMLCanvasElement;
 	let game: ChickenGame | null = null;
+	/** The music speeds up over this long, then keeps that tempo. */
+	const MUSIC_RAMP_MS = 150_000;
 	let audio: GameAudio | null = null;
 	let loading = $state(true);
 	let loadError = $state(false);
@@ -84,11 +86,15 @@
 	const fmt = (n: number) => n.toLocaleString(m.locale);
 
 	// Music follows the game: playing, muffled while paused, silent otherwise.
+	// Read the state before calling: `audio?.fn(x)` skips evaluating `x` while audio is still
+	// loading, and an effect that never reads `phase` never runs again.
 	$effect(() => {
-		audio?.setMood(phase === 'playing' ? 'play' : phase === 'paused' ? 'paused' : 'off');
+		const mood = phase === 'playing' ? 'play' : phase === 'paused' ? 'paused' : 'off';
+		audio?.setMood(mood);
 	});
 	$effect(() => {
-		audio?.setIntensity(stats.timeMs / 120_000);
+		const timeMs = stats.timeMs;
+		audio?.setIntensity(timeMs / MUSIC_RAMP_MS);
 	});
 
 	// Remember the chosen difficulty, unless a shared link picked it.
@@ -289,7 +295,8 @@
 					score: s.score,
 					durationMs: s.timeMs,
 					dodged: s.dodged,
-					golden: s.golden
+					golden: s.golden,
+					flags: s.flags ?? []
 				})
 			});
 			if (!res.ok) {
@@ -445,7 +452,7 @@
 					<section class="guide">
 						<h3>{m.guide.title}</h3>
 						<p class="hint small">{m.guide.hint}</p>
-						<ChickenGuide />
+						<ChickenGuide {difficulty} />
 					</section>
 					<div class="launch">
 						<RunSetup bind:difficulty bind:seed={seedInput} onsubmit={() => start()} />
@@ -702,6 +709,11 @@
 		font-size: 1.9rem;
 	}
 
+	.popup.life {
+		color: #ff6b7d;
+		font-size: 1.9rem;
+	}
+
 	/* Sprinter warning, far behind the field. */
 	.popup.warn {
 		color: #ffd23f;
@@ -880,6 +892,16 @@
 		font-size: 0.9rem;
 		line-height: 1.4;
 		margin: -0.3rem 0 0.6rem;
+	}
+
+	/* Short screens: the cards explain themselves on hover, so the hint can go. */
+	@media (max-height: 740px) {
+		.guide .hint.small {
+			display: none;
+		}
+		.panel.wide {
+			padding-top: 0.7rem;
+		}
 	}
 
 	.start-row {

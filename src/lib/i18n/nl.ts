@@ -86,11 +86,23 @@ export const nl: Messages = {
 			detail:
 				'Hangt even lui in de lucht, kantelt dan voorover en duikt razendsnel omlaag. Ga opzij zodra hij begint te kantelen.'
 		},
+		plof: {
+			name: 'Plofkip',
+			blurb: 'Dik, traag en ontploft bij de landing.',
+			detail:
+				'Een vette plofkip met een brandend lontje. Ontploft bij de landing en vaagt met zijn drukgolf alle kippen in de buurt weg, ook in de lucht.'
+		},
+		rhode: {
+			name: 'Rhode Island Red',
+			blurb: 'Zeldzaam! Vang hem voor een extra leven.',
+			detail:
+				'Een echt ras met diep roodbruine veren en een gloeiend hartje. Vang hem voor één leven terug.'
+		},
 		golden: {
 			name: 'Gouden Kip',
-			blurb: 'Zeldzaam! Vang hem voor +100.',
+			blurb: 'Zeldzaam! Vang hem voor bonuspunten.',
 			detail:
-				'Zeldzaam en glanzend. Deze wil je wél raken: loop of spring ertegenaan voor +100 punten. Kost nooit een leven.'
+				'Zeldzaam en glanzend. Deze wil je wél raken: loop of spring ertegenaan voor bonuspunten. Kost nooit een leven.'
 		}
 	},
 	guide: {
@@ -116,6 +128,11 @@ export const nl: Messages = {
 			'Een fluitje en een kleine kip in de verte betekenen dat er een sprint aankomt. Spring eroverheen als hij langs rent.',
 		pointsSettled: (n) => `+${n} als hij stil ligt`,
 		pointsPassed: (n) => `+${n} als hij voorbij is`,
+		explodeTitle: 'Ontploft bij de landing!',
+		explodeText: 'Blijf uit de rode cirkel of spring. Weggevaagde kippen leveren gewoon punten op.',
+		lifeTitle: 'Vang deze voor een leven!',
+		lifeText: 'Verschijnt alleen, en zelden, als je een leven mist.',
+		pointsLife: '+1 leven als je hem vangt',
 		catchTitle: 'Deze moet je vangen!',
 		catchText: 'De gouden kip raken is goed: je krijgt punten in plaats van een leven te verliezen.'
 	},
@@ -130,7 +147,7 @@ export const nl: Messages = {
 			'Ontwijk de vallende kippen. Zijn je levens op, dan is het game over.',
 			'Elke kip die je ontwijkt levert punten op, plus 10 per seconde dat je overleeft.',
 			'Hanen en sprinters rennen over de grond: spring eroverheen!',
-			'Vang de gouden kip voor +100 bonuspunten.'
+			'Vang de gouden kip voor bonuspunten.'
 		]
 	},
 	bonus: 'bonus',

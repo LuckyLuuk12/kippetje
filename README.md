@@ -22,8 +22,13 @@ Accounts and the global leaderboards (one per difficulty) are stored in Cloudfla
 The farmer is always under the same gravity: jumping is the only way up. You score 10 points
 per second survived, plus points for every chicken that gets past you. Roosters charge along the
 ground after landing and sprinters dash across from far behind the field, so you have to jump over
-them. Bouncers bounce a few times before they settle and can hit you on every bounce. The golden
-chicken is a bonus: catch it for +100. New chicken types unlock as the run goes on
+them. Bouncers bounce a few times before they settle and can hit you on every bounce. The plofkip
+explodes when it lands: a red circle on the ground shows where the blast costs you a life, and a much
+larger blast wave zaps every other chicken in range (even in the air) into a skeleton, which still
+scores its points. At most two plofkips are in the air at once. The Rhode Island Red (a real
+breed, with a glowing heart) gives back one life when caught; it only appears while you are
+missing a life, at most once every 20 seconds. The golden chicken is a bonus: catch it for +100 (scaled by difficulty, like all
+points). New chicken types unlock as the run goes on
 (see `src/lib/game/chickens.ts`).
 
 ## Difficulty and seeds
@@ -107,5 +112,17 @@ Useful scripts:
 
 The game runs in the browser, so scores can't be fully trusted. The server records when each run
 starts and rejects scores that are impossible for the elapsed time and difficulty
-(`src/lib/game/rules.ts`), and each run can be submitted once. Seeds would make a full server-side
-replay possible later, if inputs were recorded too. That stops casual tampering, not a determined cheater.
+(`src/lib/game/rules.ts`), or that score more chickens (or golden chickens) than could have spawned.
+Each run can be submitted once.
+
+The client also runs cheap checks twice a second (`src/lib/game/integrity.ts`) and sends the result
+as `flags` with the run:
+
+- **Hard flags** (`bounds`, `state`, `clock`): the farmer left the field, the lives or points are
+  impossible, or game time ran ahead of real time. The server closes the run without a score.
+- **Soft flags** (`devtools`, `script`, `natives`): dev tools look open, a `<script>` tag was injected,
+  or browser timing functions were replaced. These are only stored in `game_run.flags` for review,
+  since extensions and plain curiosity trigger them too.
+
+Seeds would make a full server-side replay possible later, if inputs were recorded too. All of this
+stops casual tampering, not a determined cheater.

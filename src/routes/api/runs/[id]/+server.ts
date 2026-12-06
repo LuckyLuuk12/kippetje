@@ -2,7 +2,16 @@ import { error, json } from '@sveltejs/kit';
 import { and, eq, isNull } from 'drizzle-orm';
 import { gameRun } from '#lib/server/db/schema.ts';
 import { getPersonalBest } from '#lib/server/leaderboard.ts';
-import { GOLDEN_POINTS, isDifficulty, maxPlausibleScore, pointsFor } from '#lib/game/rules.ts';
+import {
+	DIFFICULTIES,
+	GOLDEN_GAP,
+	GOLDEN_POINTS,
+	MIN_SPAWN_INTERVAL,
+	isDifficulty,
+	maxPlausibleScore,
+	pointsFor
+} from '#lib/game/rules.ts';
+import { isHardFlag, parseFlags } from '#lib/game/integrity.ts';
 import type { RequestHandler } from './$types';
 
 const MAX_RUN_AGE_MS = 3 * 60 * 60 * 1000;
@@ -21,6 +30,7 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
 	const durationMs = int(body?.durationMs, MAX_RUN_AGE_MS);
 	const dodged = int(body?.dodged, 1_000_000);
 	const golden = int(body?.golden, 100_000);
+	const flags = parseFlags(body?.flags);
 	if (score === null || durationMs === null || dodged === null || golden === null) {
 		error(400, 'Invalid run data');
 	}
@@ -37,7 +47,21 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
 	const now = Date.now();
 	const serverElapsed = now - run.startedAt.getTime();
 	if (serverElapsed > MAX_RUN_AGE_MS) error(400, 'Run expired');
+	// The client saw impossible game state: close the run without a score.
+	if (flags.some(isHardFlag)) {
+		await locals.db
+			.update(gameRun)
+			.set({ endedAt: new Date(now), durationMs, flags: flags.join(',') })
+			.where(eq(gameRun.id, run.id));
+		error(400, 'Score rejected');
+	}
+	// At most one chicken per spawn can be scored, and golden chickens are kept apart.
+	const seconds = durationMs / 1000;
+	const maxChickens =
+		Math.ceil(seconds / (MIN_SPAWN_INTERVAL * DIFFICULTIES[difficulty].interval)) + 2;
 	if (
+		dodged + golden > maxChickens ||
+		golden > Math.ceil(seconds / GOLDEN_GAP) + 1 ||
 		durationMs > serverElapsed + CLOCK_SLACK_MS ||
 		score > maxPlausibleScore(durationMs, difficulty) ||
 		golden * pointsFor(GOLDEN_POINTS, difficulty) > score
@@ -48,7 +72,14 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
 	const previous = await getPersonalBest(locals.db, locals.user.id, difficulty);
 	await locals.db
 		.update(gameRun)
-		.set({ endedAt: new Date(now), score, durationMs, dodged, golden })
+		.set({
+			endedAt: new Date(now),
+			score,
+			durationMs,
+			dodged,
+			golden,
+			flags: flags.length ? flags.join(',') : null
+		})
 		.where(eq(gameRun.id, run.id));
 	const current = await getPersonalBest(locals.db, locals.user.id, difficulty);
 

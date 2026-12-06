@@ -1,7 +1,17 @@
 import * as THREE from 'three';
 
 export type ChickenKind =
-	'hen' | 'brown' | 'chick' | 'rooster' | 'bouncer' | 'sprinter' | 'silkie' | 'diver' | 'golden';
+	| 'hen'
+	| 'brown'
+	| 'chick'
+	| 'rooster'
+	| 'bouncer'
+	| 'sprinter'
+	| 'silkie'
+	| 'diver'
+	| 'plof'
+	| 'rhode'
+	| 'golden';
 
 /**
  * - fall / zigzag / dive / wobble: drop from the sky.
@@ -25,8 +35,12 @@ export interface ChickenType {
 	points: number;
 	/** Golden chickens are caught, not dodged. */
 	bonus?: boolean;
+	/** Catching it gives a life back (the Rhode Island Red). */
+	heals?: boolean;
 	/** After landing it charges along the ground at the player, who has to jump over it. */
 	charges?: boolean;
+	/** Explodes when it hits the ground (the plofkip). */
+	explodes?: boolean;
 	/** Bounces before it settles (bounce behaviour). */
 	bounces?: number;
 	/** Seconds into a run before it starts appearing. */
@@ -136,6 +150,33 @@ export const CHICKEN_TYPES: Record<ChickenKind, ChickenType> = {
 		weight: 2,
 		swatch: '#23262e'
 	},
+	plof: {
+		kind: 'plof',
+		scale: 1.25,
+		radius: 0.72,
+		speed: 5,
+		accel: 0,
+		behaviour: 'fall',
+		points: 30,
+		explodes: true,
+		unlockAt: 45,
+		weight: 1.3,
+		swatch: '#f2d6c4'
+	},
+	rhode: {
+		kind: 'rhode',
+		scale: 1,
+		radius: 0.75,
+		speed: 6,
+		accel: 0,
+		behaviour: 'fall',
+		points: 0,
+		bonus: true,
+		heals: true,
+		unlockAt: 20,
+		weight: 0.3,
+		swatch: '#9c2a1c'
+	},
 	golden: {
 		kind: 'golden',
 		scale: 0.95,
@@ -168,6 +209,10 @@ interface Look {
 	clearcoat?: number;
 	/** Colour of a sporty headband. */
 	headband?: number;
+	/** Extra wide and round, with a lit fuse on its back. */
+	fat?: boolean;
+	/** A glowing heart floats above its head. */
+	heart?: boolean;
 }
 
 const LOOKS: Record<ChickenKind, Look> = {
@@ -245,6 +290,26 @@ const LOOKS: Record<ChickenKind, Look> = {
 		clearcoat: 1,
 		sickleTail: 0x0e1820
 	},
+	plof: {
+		body: 0xf7ddd0,
+		wing: 0xeec4b2,
+		tail: 0xf2cfbe,
+		comb: 0xe0262a,
+		beak: 0xf2a93b,
+		legs: 0xf0a63a,
+		fat: true
+	},
+	// Rhode Island Red: deep mahogany feathers with a dark tail.
+	rhode: {
+		body: 0x8e2a18,
+		wing: 0x6a1c10,
+		tail: 0x1c1712,
+		comb: 0xe8262a,
+		beak: 0xe8b04a,
+		legs: 0xe8b04a,
+		sickleTail: 0x1a2a22,
+		heart: true
+	},
 	golden: {
 		body: 0xffc94a,
 		wing: 0xf0a926,
@@ -297,6 +362,10 @@ function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, pos: number[], sca
 /** Parts the engine animates. */
 export interface ChickenRig {
 	root: THREE.Group;
+	/** The burning fuse tip of a plofkip, flickered by the engine. */
+	spark: THREE.Object3D | null;
+	/** The floating heart of the extra-life chicken, bobbed by the engine. */
+	heart: THREE.Object3D | null;
 	wingL: THREE.Object3D;
 	wingR: THREE.Object3D;
 	head: THREE.Object3D;
@@ -442,6 +511,44 @@ function buildTemplate(kind: ChickenKind): THREE.Group {
 		}
 	}
 
+	// The plofkip: a wide, round body and a burning fuse sticking out of its back.
+	if (look.fat) {
+		inner.scale.set(1.18, 1.08, 1.32);
+		head.scale.setScalar(0.86);
+		const fuseMat = new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.9 });
+		const fuse = mesh(G.leg, fuseMat, [-0.28, 0.6, 0], [1.6, 0.3, 1.6]);
+		fuse.rotation.z = 0.45;
+		inner.add(fuse);
+		const sparkMat = new THREE.MeshStandardMaterial({
+			color: 0xffd76a,
+			emissive: 0xff8a1c,
+			emissiveIntensity: 2.5
+		});
+		const spark = mesh(G.sphereLo, sparkMat, [-0.35, 0.75, 0], [0.07, 0.07, 0.07]);
+		spark.name = 'spark';
+		spark.castShadow = false;
+		inner.add(spark);
+	}
+
+	// A glowing heart above the head: catch me for a life.
+	if (look.heart) {
+		const heartMat = new THREE.MeshStandardMaterial({
+			color: 0xff3048,
+			emissive: 0xff1030,
+			emissiveIntensity: 0.9,
+			roughness: 0.35
+		});
+		const heart = new THREE.Group();
+		heart.name = 'heart';
+		heart.position.set(0.3, 1.05, 0);
+		for (const s of [-1, 1])
+			heart.add(mesh(G.sphereLo, heartMat, [0, 0.06, s * 0.08], [0.1, 0.1, 0.1]));
+		const tip = mesh(G.cone, heartMat, [0, -0.07, 0], [0.15, 0.2, 0.08]);
+		tip.rotation.z = Math.PI;
+		heart.add(tip);
+		inner.add(heart);
+	}
+
 	// Legs dangle while falling.
 	const legs = new THREE.Group();
 	legs.name = 'legs';
@@ -476,8 +583,75 @@ export function createChicken(kind: ChickenKind): ChickenRig {
 		wingL: root.getObjectByName('wingL')!,
 		wingR: root.getObjectByName('wingR')!,
 		head: root.getObjectByName('head')!,
-		legs: root.getObjectByName('legs')!
+		legs: root.getObjectByName('legs')!,
+		spark: root.getObjectByName('spark') ?? null,
+		heart: root.getObjectByName('heart') ?? null
 	};
+}
+
+/* ---------- Skeleton (shown for a moment when an explosion zaps a chicken) ---------- */
+
+let skeletonTemplate: THREE.Group | null = null;
+
+function buildSkeleton(): THREE.Group {
+	const bone = new THREE.MeshStandardMaterial({
+		color: 0xf4efe0,
+		roughness: 0.55,
+		emissive: 0x8fb8ff,
+		emissiveIntensity: 0.35
+	});
+	const dark = new THREE.MeshBasicMaterial({ color: 0x14161c });
+	const root = new THREE.Group();
+	const add = (m: THREE.Mesh) => {
+		m.castShadow = false;
+		root.add(m);
+		return m;
+	};
+
+	// Skull with empty eye sockets and a bony beak.
+	add(mesh(G.sphereLo, bone, [0.42, 0.44, 0], [0.22, 0.2, 0.19]));
+	for (const s of [-1, 1]) add(mesh(G.sphereLo, dark, [0.52, 0.48, s * 0.13], [0.07, 0.07, 0.05]));
+	const beak = add(mesh(G.cone, bone, [0.7, 0.4, 0], [0.06, 0.18, 0.05]));
+	beak.rotation.z = -Math.PI / 2;
+
+	// Neck and spine.
+	for (let i = 0; i < 4; i++)
+		add(mesh(G.sphereLo, bone, [0.32 - i * 0.07, 0.3 - i * 0.07, 0], [0.05, 0.05, 0.05]));
+	for (let i = 0; i < 9; i++)
+		add(mesh(G.sphereLo, bone, [0.12 - i * 0.09, 0.08 + i * 0.012, 0], [0.055, 0.045, 0.045]));
+
+	// Ribs: half rings hanging from the spine.
+	for (let i = 0; i < 5; i++) {
+		const r = 0.3 - Math.abs(i - 1.5) * 0.04;
+		const rib = add(mesh(G.band, bone, [0.1 - i * 0.12, 0.06, 0], [r, r * 0.9, r]));
+		rib.rotation.y = Math.PI / 2;
+	}
+
+	// Wing bones and tail.
+	for (const s of [-1, 1]) {
+		const wing = add(mesh(G.leg, bone, [-0.05, 0.12, s * 0.34], [1.3, 0.55, 1.3]));
+		wing.rotation.z = 1.2;
+	}
+	for (let i = 0; i < 3; i++)
+		add(mesh(G.sphereLo, bone, [-0.72 - i * 0.07, 0.15 + i * 0.06, 0], [0.04, 0.04, 0.04]));
+
+	// Legs and toes.
+	for (const s of [-1, 1]) {
+		add(mesh(G.leg, bone, [0.05, -0.55, s * 0.14], [1.4, 0.45, 1.4]));
+		for (const a of [-0.5, 0, 0.5]) {
+			const toe = add(mesh(G.toe, bone, [0.11, -0.72, s * 0.14 + a * 0.08], [1, 1, 1]));
+			toe.rotation.set(a * 0.6, 0, Math.PI / 2 + 0.3);
+		}
+	}
+	return root;
+}
+
+/** A skeleton sized to sit inside a chicken rig (add it to `rig.root`). */
+export function createSkeleton(): THREE.Group {
+	if (!skeletonTemplate) skeletonTemplate = buildSkeleton();
+	const s = skeletonTemplate.clone(true);
+	s.name = 'skeleton';
+	return s;
 }
 
 /** Small seeded PRNG so procedural details look the same every load. */
@@ -498,6 +672,10 @@ export function disposeChickenTemplates() {
 		});
 	}
 	templates.clear();
+	skeletonTemplate?.traverse((o) => {
+		if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();
+	});
+	skeletonTemplate = null;
 	for (const sets of fadePool.values()) {
 		for (const set of sets) for (const m of set.values()) m.dispose();
 	}
