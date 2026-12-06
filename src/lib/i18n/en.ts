@@ -52,9 +52,9 @@ export const en = {
 		},
 		rooster: {
 			name: 'Rooster',
-			blurb: 'Lands, then charges at you along the ground. Jump over it!',
+			blurb: 'Lands, then charges ahead along the ground. Jump over it!',
 			detail:
-				'Big and slow in the air, but not done when it lands: it crows and charges along the ground straight at you.'
+				'Big and slow in the air, but not done when it lands: it crows and charges along the ground the way it is facing.'
 		},
 		bouncer: {
 			name: 'Bouncer',
@@ -119,7 +119,7 @@ export const en = {
 		pointsCaught: (n: number) => `+${n} when caught`,
 		groundTitle: 'Still dangerous on the ground!',
 		groundText:
-			'After landing the rooster charges along the ground towards you. Jump over it or it will hit you.',
+			'After landing the rooster charges along the ground in the direction it faced while falling. Jump over it or it will hit you.',
 		bounceTitle: 'Dangerous on every bounce!',
 		bounceText:
 			'It springs back up after landing and keeps bouncing sideways. Stay clear until it settles.',

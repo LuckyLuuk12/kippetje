@@ -1174,7 +1174,7 @@ export class ChickenGame {
 		}
 	}
 
-	/** Touchdown: roosters start charging, everyone else wanders off and the player scores. */
+	/** Touchdown: roosters charge ahead, everyone else wanders off and the player scores. */
 	private land(c: Chicken, speed: number) {
 		const { pos, vel, type } = c;
 		const pan = pos.x / (FIELD_W / 2);
@@ -1184,8 +1184,9 @@ export class ChickenGame {
 			return;
 		}
 		if (type.charges && this.state !== 'over') {
+			// Charges the way it faced while falling (drawn from the seed), so the player can
+			// read its direction before it lands.
 			c.phase = 'charge';
-			c.facing = this.playerPos.x >= pos.x ? 1 : -1;
 			vel.set(c.facing * CHARGE_SPEED * Math.sqrt(speed), 0, 0);
 			this.callbacks.onSound?.({ type: 'crow', pan });
 		} else {

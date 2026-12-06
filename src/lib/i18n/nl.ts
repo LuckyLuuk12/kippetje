@@ -52,9 +52,9 @@ export const nl: Messages = {
 		},
 		rooster: {
 			name: 'Haan',
-			blurb: 'Landt en stormt dan over de grond op je af. Spring eroverheen!',
+			blurb: 'Landt en stormt dan vooruit over de grond. Spring eroverheen!',
 			detail:
-				'Groot en traag in de lucht, maar na de landing is hij nog niet klaar: hij kraait en stormt over de grond recht op je af.'
+				'Groot en traag in de lucht, maar na de landing is hij nog niet klaar: hij kraait en stormt over de grond de kant op waar hij naar kijkt.'
 		},
 		bouncer: {
 			name: 'Stuiterkip',
@@ -119,7 +119,7 @@ export const nl: Messages = {
 		pointsCaught: (n) => `+${n} als je hem vangt`,
 		groundTitle: 'Ook op de grond gevaarlijk!',
 		groundText:
-			'Na de landing stormt de haan over de grond op je af. Spring eroverheen, anders raakt hij je.',
+			'Na de landing stormt de haan over de grond de kant op waar hij tijdens de val naar keek. Spring eroverheen, anders raakt hij je.',
 		bounceTitle: 'Bij elke stuiter gevaarlijk!',
 		bounceText:
 			'Na de landing veert hij weer omhoog en stuitert hij opzij verder. Blijf uit de buurt tot hij stil ligt.',
